@@ -496,17 +496,39 @@ static __nocfi noinline int droid_lkm_devtmpfs_parent(const char *name, struct d
 		}
 
 		if (d_really_is_negative(next)) {
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0)
+			/*
+			 * 6.18 made vfs_mkdir() return the resulting dentry and
+			 * consume the passed negative dentry on both success
+			 * and failure (dput on the error path).
+			 */
+			struct dentry *made = droid_lkm_devtmpfs_ks.vfs_mkdir(
+				droid_lkm_devtmpfs_idmap(), d_inode(parent),
+				next, 0755);
+
+			if (IS_ERR(made)) {
+				err = PTR_ERR(made);
+				next = NULL;
+			} else {
+				next = made;
+				/* mark as kernel-created inode */
+				d_inode(next)->i_private = &droid_lkm_devtmpfs_thread;
+			}
+#else
 			err = droid_lkm_devtmpfs_ks.vfs_mkdir(droid_lkm_devtmpfs_idmap(),
 							      d_inode(parent), next,
 							      0755);
 			if (!err)
 				/* mark as kernel-created inode */
 				d_inode(next)->i_private = &droid_lkm_devtmpfs_thread;
+#endif
 		}
 		inode_unlock(d_inode(parent));
 
 		if (err) {
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 18, 0)
 			dput(next);
+#endif
 			break;
 		}
 		dput(parent);
