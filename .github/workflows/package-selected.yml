@@ -1,0 +1,83 @@
+name: Package selected KMIs
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Package version'
+        required: true
+        default: '2.0.6'
+        type: string
+      code:
+        description: 'Package versionCode'
+        required: true
+        default: '12'
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download 5.15 module artifacts (run 50605090238)
+        uses: actions/download-artifact@v4
+        with:
+          pattern: droid_lkm-android*-5.15
+          path: art-515
+          run-id: 50605090238
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Download 6.18 module artifact (run 50606227480)
+        uses: actions/download-artifact@v4
+        with:
+          pattern: droid_lkm-android17-6.18
+          path: art-618
+          run-id: 50606227480
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Collect kernel modules
+        run: |
+          mkdir -p out
+          find art-515 art-618 -type f -name droid_lkm.ko | while read -r ko; do
+            d=$(dirname "$ko")
+            k=$(basename "$d")
+            k=${k#droid_lkm-}
+            mkdir -p "out/$k"
+            cp "$d"/*.ko "out/$k/"
+            echo "out/$k: $(ls "out/$k" | tr '\n' ' ')"
+          done
+          find out -name '*.ko' | sort
+
+      - name: Build standard WebUI flavor
+        run: |
+          npm --prefix webui ci
+          VITE_PHDROID_FLAVOR=standard VITE_OUT_DIR=dist-standard npm --prefix webui run build
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.5.1'
+
+      - name: Package phDroid standard zip
+        run: |
+          gradle --no-daemon packageStandard -Pversion="${{ inputs.version }}" -Pcode="${{ inputs.code }}"
+          ls -lh "build/dist/phDroid-${{ inputs.version }}.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phDroid-${{ inputs.version }}-selected
+          path: build/dist/phDroid-${{ inputs.version }}.zip
+          if-no-files-found: error
