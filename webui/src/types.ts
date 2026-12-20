@@ -106,7 +106,9 @@ export interface StatusSnapshot {
   kos: string[];
   loaded: boolean;
   vendorLoaded: boolean;
+  miscLoaded?: boolean;
   hasVendorKo: boolean;
+  hasMiscKo?: boolean;
   savedConfigText: string;
   activeMainParams: Record<string, string>;
   activeVendorParams: Record<string, string>;

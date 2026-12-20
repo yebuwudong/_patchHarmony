@@ -93,6 +93,9 @@ export function OverviewPage({
   if (snapshot.vendorLoaded) {
     loadedMods.push({ mod: 'droid_lkm_vendor' });
   }
+  if (snapshot.miscLoaded) {
+    loadedMods.push({ mod: 'droid_lkm_misc' });
+  }
 
   const parsedSaved = parseSavedConfig(snapshot.savedConfigText);
   const displayKmi = snapshot.meta.kmi || parsedSaved.kmi || snapshot.kmis[0] || 'unknown';

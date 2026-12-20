@@ -174,6 +174,8 @@ export function parseFeaturesText(text: string): FeaturesData | null {
           runtime.hookRoutePolicy = state;
           break;
         case 'pidns': {
+          // Stats lines such as "pidns objects ..." share the key prefix.
+          if (state !== 'ready' && state !== 'off') break;
           runtime.pidns = state;
           const implM = detail.match(/impl=(\S+)/);
           const backM = detail.match(/backends=(\S+)/);
@@ -184,6 +186,7 @@ export function parseFeaturesText(text: string): FeaturesData | null {
           break;
         }
         case 'ipcns':
+          if (state !== 'ready' && state !== 'off') break;
           runtime.ipcns = state;
           break;
         case 'mqueue_fs': {
@@ -240,8 +243,13 @@ export function parseStatusOutput(rawText: string): StatusSnapshot {
   const modLines = (sections.modules || []).map((s) => s.trim()).filter(Boolean);
   const loaded = modLines.some((l) => /^droid_lkm\s/.test(l));
   const vendorLoaded = modLines.some((l) => /^droid_lkm_vendor\s/.test(l));
+  const miscLoaded = modLines.some((l) => /^droid_lkm_misc\s/.test(l));
   const hasVendorKo = kos.includes('droid_lkm_vendor.ko');
-  const defaultConfig = hasVendorKo ? 'modules=droid_lkm droid_lkm_vendor' : 'modules=droid_lkm';
+  const hasMiscKo = kos.includes('droid_lkm_misc.ko');
+  const defaultModules = ['droid_lkm'];
+  if (hasVendorKo) defaultModules.push('droid_lkm_vendor');
+  if (hasMiscKo) defaultModules.push('droid_lkm_misc');
+  const defaultConfig = `modules=${defaultModules.join(' ')}`;
   const rawConfig = (sections.config || []).join('\n').trim();
   const configText = /^modules=/m.test(rawConfig) ? rawConfig : defaultConfig;
   const pidBackends = (['main', 'native', 'both'].includes(metaKv.pid_backends || '')
@@ -264,7 +272,9 @@ export function parseStatusOutput(rawText: string): StatusSnapshot {
     kos,
     loaded,
     vendorLoaded,
+    miscLoaded,
     hasVendorKo,
+    hasMiscKo,
     savedConfigText: configText,
     activeMainParams: parseSysParams((sections.params_droid_lkm || []).join('\n')),
     activeVendorParams: parseSysParams((sections.params_droid_lkm_vendor || []).join('\n')),

@@ -6,12 +6,12 @@ on:
       version:
         description: 'Package version'
         required: true
-        default: '2.0.6'
+        default: '2.0.7'
         type: string
       code:
         description: 'Package versionCode'
         required: true
-        default: '12'
+        default: '13'
         type: string
 
 permissions:
