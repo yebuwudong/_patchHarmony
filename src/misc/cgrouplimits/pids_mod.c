@@ -1094,7 +1094,7 @@ static void ctl_install_exit(void)
  * cpu 那边只有 cgroup_rmdir 一个冷路径探针，不背这几百 KB。
  */
 unsigned int ctl_route = 0;
-module_param_named(route, ctl_route, uint, 0444);
+module_param(ctl_route, uint, 0444);
 MODULE_PARM_DESC(ctl_route,
 		 "0 auto (inline 优先, kprobe 兜底), 1 inline only, 2 kprobe only");
 

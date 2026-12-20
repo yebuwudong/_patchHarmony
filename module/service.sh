@@ -60,8 +60,25 @@ strip_param_tok() {
 
 ensure_conf() {
     local mods
+    local cur add m
     mkdir -p "$DATA"
     if has_modules "$CONF"; then
+        # Add modules shipped by a newer build to an existing config.
+        cur=$(sed -n 's/^modules=//p' "$CONF" 2>/dev/null | tail -n 1)
+        add=""
+        for m in $(detect_modules); do
+            case " $cur $add " in
+                *" $m "*) ;;
+                *) add="${add:+$add }$m" ;;
+            esac
+        done
+        if [ -n "$add" ]; then
+            local tmp="$CONF.tmp"
+            {
+                grep -v '^modules=' "$CONF" 2>/dev/null || true
+                printf 'modules=%s %s\n' "$cur" "$add"
+            } > "$tmp" && mv -f "$tmp" "$CONF" && chmod 0644 "$CONF"
+        fi
         return 0
     fi
     if has_modules "$DEF_CONF"; then

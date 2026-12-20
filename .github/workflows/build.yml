@@ -38,20 +38,20 @@ jobs:
       options: --privileged
     steps:
       - uses: actions/checkout@v4
-        if: ${{ !inputs.kmi || inputs.kmi == matrix.target.kmi }}
+        if: ${{ !inputs.kmi || contains(inputs.kmi, matrix.target.kmi) }}
 
       - name: Fetch deps
-        if: ${{ !inputs.kmi || inputs.kmi == matrix.target.kmi }}
+        if: ${{ !inputs.kmi || contains(inputs.kmi, matrix.target.kmi) }}
         run: scripts/fetch-deps.sh
 
       - name: Build ${{ matrix.target.kmi }}
-        if: ${{ !inputs.kmi || inputs.kmi == matrix.target.kmi }}
+        if: ${{ !inputs.kmi || contains(inputs.kmi, matrix.target.kmi) }}
         run: |
           make VER=${{ matrix.target.kmi }} > build.log 2>&1 || { tail -50 build.log; exit 1; }
           tail -5 build.log
 
       - name: Zero warning gate
-        if: ${{ !inputs.kmi || inputs.kmi == matrix.target.kmi }}
+        if: ${{ !inputs.kmi || contains(inputs.kmi, matrix.target.kmi) }}
         run: |
           if grep -nE "error:|warning:" build.log; then
             echo "build log is not clean"
@@ -59,7 +59,7 @@ jobs:
           fi
 
       - uses: actions/upload-artifact@v4
-        if: ${{ !inputs.kmi || inputs.kmi == matrix.target.kmi }}
+        if: ${{ !inputs.kmi || contains(inputs.kmi, matrix.target.kmi) }}
         with:
           name: droid_lkm-${{ matrix.target.kmi }}
           path: |

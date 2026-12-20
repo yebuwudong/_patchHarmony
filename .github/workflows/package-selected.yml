@@ -3,15 +3,19 @@ name: Package selected KMIs
 on:
   workflow_dispatch:
     inputs:
+      build_run_id:
+        description: 'Build GKI run ID containing the selected KMI artifacts'
+        required: true
+        type: string
       version:
         description: 'Package version'
         required: true
-        default: '2.0.7'
+        default: '2.0.8'
         type: string
       code:
         description: 'Package versionCode'
         required: true
-        default: '13'
+        default: '14'
         type: string
 
 permissions:
@@ -24,20 +28,28 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Download 5.15 module artifacts (run 50605090238)
+      - name: Download android13-5.15 artifact
         uses: actions/download-artifact@v4
         with:
-          pattern: droid_lkm-android*-5.15
-          path: art-515
-          run-id: 50605090238
+          pattern: droid_lkm-android13-5.15
+          path: art-515a
+          run-id: ${{ inputs.build_run_id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Download 6.18 module artifact (run 50606227480)
+      - name: Download android14-5.15 artifact
+        uses: actions/download-artifact@v4
+        with:
+          pattern: droid_lkm-android14-5.15
+          path: art-515b
+          run-id: ${{ inputs.build_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Download android17-6.18 artifact
         uses: actions/download-artifact@v4
         with:
           pattern: droid_lkm-android17-6.18
           path: art-618
-          run-id: 50606227480
+          run-id: ${{ inputs.build_run_id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - uses: actions/setup-java@v4
@@ -52,7 +64,7 @@ jobs:
       - name: Collect kernel modules
         run: |
           mkdir -p out
-          find art-515 art-618 -type f -name droid_lkm.ko | while read -r ko; do
+          find art-515a art-515b art-618 -type f -name droid_lkm.ko | while read -r ko; do
             d=$(dirname "$ko")
             k=$(basename "$d")
             k=${k#droid_lkm-}

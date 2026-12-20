@@ -214,10 +214,7 @@ export function App() {
       setModVendorEnabled(
         snap.hasVendorKo && (hasMods ? parsed.modules.includes('droid_lkm_vendor') : true)
       );
-      setModMiscEnabled(
-        snap.kos.includes('droid_lkm_misc.ko') &&
-          (hasMods ? parsed.modules.includes('droid_lkm_misc') : true)
-      );
+      setModMiscEnabled(snap.kos.includes('droid_lkm_misc.ko'));
       setFormMain(harmonizeMainParams(mainDefs, backends));
       setFormVendor(vendorDefs);
       setExtraParams(nextExtras);
