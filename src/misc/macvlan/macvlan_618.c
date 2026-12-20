@@ -72,6 +72,11 @@ static void (*mv_p_eth_header_cache_update)(struct hh_cache *,
 static int  (*mv_p_dev_mc_add)(struct net_device *, const unsigned char *);
 static int  (*mv_p_dev_mc_del)(struct net_device *, const unsigned char *);
 static bool (*mv_p_netdev_is_rx_handler_busy)(struct net_device *);
+static int  (*mv_p_dev_set_promiscuity)(struct net_device *, int);
+static int  (*mv_p_dev_uc_add)(struct net_device *, const unsigned char *);
+static int  (*mv_p_dev_uc_del)(struct net_device *, const unsigned char *);
+static int  (*mv_p_dev_queue_xmit_accel)(struct sk_buff *, struct net_device *);
+static int  (*mv_p___dev_queue_xmit)(struct sk_buff *, struct net_device *);
 
 /* __nocfi: kln() is a runtime-resolved pointer, KCFI would reject the call */
 static __nocfi unsigned long mv_lookup(const char *name)
@@ -111,6 +116,11 @@ static void mv_resolve_syms(void)
 	mv_p_dev_mc_del           = (void *)mv_lookup("dev_mc_del");
 	mv_p_netdev_is_rx_handler_busy =
 		(void *)mv_lookup("netdev_is_rx_handler_busy");
+	mv_p_dev_set_promiscuity   = (void *)mv_lookup("dev_set_promiscuity");
+	mv_p_dev_uc_add            = (void *)mv_lookup("dev_uc_add");
+	mv_p_dev_uc_del            = (void *)mv_lookup("dev_uc_del");
+	mv_p_dev_queue_xmit_accel  = (void *)mv_lookup("dev_queue_xmit_accel");
+	mv_p___dev_queue_xmit      = (void *)mv_lookup("__dev_queue_xmit");
 }
 
 /*
@@ -176,6 +186,38 @@ bool __nocfi netdev_is_rx_handler_busy(struct net_device *dev)
 	if (!mv_p_netdev_is_rx_handler_busy)
 		return false;
 	return mv_p_netdev_is_rx_handler_busy(dev);
+}
+
+int __nocfi dev_set_promiscuity(struct net_device *dev, int inc)
+{
+	if (!mv_p_dev_set_promiscuity)
+		return -EOPNOTSUPP;
+	return mv_p_dev_set_promiscuity(dev, inc);
+}
+
+int __nocfi dev_uc_add(struct net_device *dev, const unsigned char *addr)
+{
+	if (!mv_p_dev_uc_add)
+		return -EOPNOTSUPP;
+	return mv_p_dev_uc_add(dev, addr);
+}
+
+int __nocfi dev_uc_del(struct net_device *dev, const unsigned char *addr)
+{
+	if (!mv_p_dev_uc_del)
+		return -EOPNOTSUPP;
+	return mv_p_dev_uc_del(dev, addr);
+}
+
+static int __nocfi mv_dev_queue_xmit_accel(struct sk_buff *skb,
+					   struct net_device *sb_dev)
+{
+	if (mv_p_dev_queue_xmit_accel)
+		return mv_p_dev_queue_xmit_accel(skb, sb_dev);
+	if (mv_p___dev_queue_xmit)
+		return mv_p___dev_queue_xmit(skb, sb_dev);
+	kfree_skb(skb);
+	return NET_XMIT_DROP;
 }
 
 /* ---- MACVLAN_SYMRES end ----------------------------------------------- */
@@ -718,8 +760,8 @@ static int macvlan_queue_xmit(struct sk_buff *skb, struct net_device *dev)
 	}
 xmit_world:
 	skb->dev = vlan->lowerdev;
-	return dev_queue_xmit_accel(skb,
-				    netdev_get_sb_channel(dev) ? dev : NULL);
+	return mv_dev_queue_xmit_accel(skb,
+				       netdev_get_sb_channel(dev) ? dev : NULL);
 }
 
 static inline netdev_tx_t macvlan_netpoll_send_skb(struct macvlan_dev *vlan, struct sk_buff *skb)
