@@ -601,8 +601,14 @@ static void droid_lkm_userns_proc_fix_owner(struct task_struct *task,
 	droid_lkm_userns_put(u);
 }
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0)
+static DROID_LKM_ENTRY __nocfi noinline int
+droid_lkm_userns_proc_revalidate(struct inode *dir, const struct qstr *name,
+				 struct dentry *dentry, unsigned int flags)
+#else
 static DROID_LKM_ENTRY __nocfi noinline int
 droid_lkm_userns_proc_revalidate(struct dentry *dentry, unsigned int flags)
+#endif
 {
 	int ret;
 
@@ -610,7 +616,12 @@ droid_lkm_userns_proc_revalidate(struct dentry *dentry, unsigned int flags)
 	    !droid_lkm_userns_proc_dentry_ops->d_revalidate)
 		return 1;
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0)
+	ret = droid_lkm_userns_proc_dentry_ops->d_revalidate(dir, name, dentry,
+							     flags);
+#else
 	ret = droid_lkm_userns_proc_dentry_ops->d_revalidate(dentry, flags);
+#endif
 	if (ret > 0 && !(flags & LOOKUP_RCU)) {
 		struct inode *inode = d_inode(dentry);
 		struct pid *pid = inode ? inode->i_private : NULL;
