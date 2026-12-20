@@ -63,6 +63,12 @@ struct pids_priv {
 };
 
 static DEFINE_XARRAY(pids_xa);
+static bool ctl_pids_enforce = true;
+
+void droid_pids_component_set_enforce(bool enforce)
+{
+	WRITE_ONCE(ctl_pids_enforce, enforce);
+}
 
 /*
  * [安全] 条目生命周期（与 cpu 模块同样的三处缺陷）。
@@ -114,6 +120,9 @@ static int pids_check(struct cgroup *cgrp)
 {
 	struct cgroup *c;
 	int ret = 0;
+
+	if (!READ_ONCE(ctl_pids_enforce))
+		return 0;
 
 	/* pids_find() 的契约：读方必须在 RCU 读区内（条目按 RCU 释放） */
 	rcu_read_lock();

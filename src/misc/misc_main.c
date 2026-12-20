@@ -22,6 +22,7 @@
 
 #ifdef DROID_MISC_DS
 int droid_pids_component_init(void);
+void droid_pids_component_set_enforce(bool enforce);
 void droid_pids_component_exit(void);
 int droid_cpu_component_init(void);
 void droid_cpu_component_exit(void);
@@ -71,7 +72,7 @@ MODULE_PARM_DESC(devtmpfs, "offer the devtmpfs filesystem the kernel was built w
 
 #ifdef DROID_MISC_DS
 module_param_named(pids, droid_lkm_misc_pids_enable, bool, 0444);
-MODULE_PARM_DESC(pids, "emulate the pids cgroup controller (pids.max)");
+MODULE_PARM_DESC(pids, "enforce pids.max while keeping the controller available when disabled");
 
 module_param_named(cpu, droid_lkm_misc_cpu_enable, bool, 0444);
 MODULE_PARM_DESC(cpu, "emulate the cpu cgroup controller (cpu.max)");
@@ -188,22 +189,22 @@ static int __init droid_lkm_misc_init(void)
 	}
 
 #ifdef DROID_MISC_DS
-	if (droid_lkm_misc_pids_enable) {
-		if (droid_lkm_misc_sym("pids_cgrp_subsys")) {
-			droid_lkm_misc_report("pids", "kernel",
-					      "CONFIG_CGROUP_PIDS=y");
-		} else {
-			ret = droid_pids_component_init();
-			if (ret) {
-				droid_lkm_misc_warn("pids unavailable: %d\n", ret);
-				droid_lkm_misc_report("pids", "unsupported", "init failed");
-			} else {
-				droid_lkm_misc_pids_up = true;
-				droid_lkm_misc_report("pids", "ready", "pids.max emulated");
-			}
-		}
+	if (droid_lkm_misc_sym("pids_cgrp_subsys")) {
+		droid_lkm_misc_report("pids", "kernel",
+				      "CONFIG_CGROUP_PIDS=y");
 	} else {
-		droid_lkm_misc_report("pids", "off", "pids=0");
+		droid_pids_component_set_enforce(droid_lkm_misc_pids_enable);
+		ret = droid_pids_component_init();
+		if (ret) {
+			droid_lkm_misc_warn("pids unavailable: %d\n", ret);
+			droid_lkm_misc_report("pids", "unsupported", "init failed");
+		} else {
+			droid_lkm_misc_pids_up = true;
+			droid_lkm_misc_report("pids", "ready",
+					droid_lkm_misc_pids_enable ?
+					"pids.max enforced" :
+					"pids.max available, enforcement disabled");
+		}
 	}
 
 	if (droid_lkm_misc_cpu_enable) {
