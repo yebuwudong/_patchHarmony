@@ -16,6 +16,9 @@
 #include "xt_reg.h"
 #include "devtmpfs/devtmpfs.h"
 #include "userns/userns.h"
+#ifdef DROID_MISC_DS
+#include "cgrouplimits/common.h"
+#endif
 
 #ifdef DROID_MISC_DS
 int droid_pids_component_init(void);
@@ -259,6 +262,11 @@ static int __init droid_lkm_misc_init(void)
 	} else {
 		droid_lkm_misc_report("uart_guard", "off", "uart_guard=0");
 	}
+
+	ret = ctl_extra_init();
+	if (ret)
+		droid_lkm_misc_warn("cgroup hybrid fallback unavailable: %d\n",
+				    ret);
 #endif
 
 	ds_hook_report();
@@ -278,6 +286,7 @@ err_proc:
 static void __exit droid_lkm_misc_exit(void)
 {
 #ifdef DROID_MISC_DS
+	ctl_extra_exit();
 	if (droid_lkm_misc_uart_guard_up) {
 		droid_uart_guard_component_exit();
 		droid_lkm_misc_uart_guard_up = false;

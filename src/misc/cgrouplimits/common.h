@@ -41,6 +41,9 @@
 #include <linux/kernfs.h>
 #include <linux/version.h>
 
+struct cftype;
+struct cgroup_subsys;
+
 /*
  * Linux 6.18 renamed kernfs_node.parent to the RCU-annotated __parent.
  * The cgroup write handlers walk from the open file's node to its cgroup.
@@ -152,5 +155,16 @@ int __nocfi ctl_subsys_count(unsigned long subsys);
  */
 int __nocfi ctl_layout_probe(struct ctl_layout *out,
 			     const char *warn_tag);
+
+/*
+ * Hybrid cgroup setups (5.15 Android: memory/cpu/cpuset/blkio on v1, an
+ * empty cgroup2 root) have no default-hierarchy controller on which dfl
+ * cftypes can show up.  Keep the emulated pids/cpu files visible there by
+ * adding them to every default-hierarchy cgroup directory as base files.
+ */
+void ctl_extra_cfts_add(struct cftype *cfts);
+int ctl_extra_init(void);
+void ctl_extra_exit(void);
+extern bool ctl_extra_only;
 
 #endif /* DROID_LKM_CGROUPLIMITS_COMMON_H */

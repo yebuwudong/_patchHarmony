@@ -16,6 +16,7 @@
 
 #include "misc.h"
 #include "common.h"
+#include "ds_hook.h"
 
 bool __nocfi ctl_read_ptr(unsigned long addr, unsigned long *out)
 {
@@ -201,4 +202,102 @@ int __nocfi ctl_layout_probe(struct ctl_layout *out, const char *warn_tag)
 	out->task_verified = true;
 
 	return 0;
+}
+
+/*
+ * Hybrid Android kernels bind memory/cpu/cpuset/blkio to v1 and leave the
+ * cgroup2 root with an empty subsys_mask.  cgroup_add_dfl_cftypes(memory_ss)
+ * then creates no files because memory's css is never visible on the default
+ * hierarchy.  In that case inject the same cftypes as base files whenever a
+ * cgroup2 directory is populated, and make the subtree_control hint a no-op.
+ */
+#define CTL_EXTRA_CFTS_MAX 4
+static struct cftype *ctl_extra_cfts[CTL_EXTRA_CFTS_MAX];
+static int ctl_extra_nr;
+bool ctl_extra_only;
+
+static unsigned long ctl_extra_dfl_root;
+static int (*ctl_extra_addrm_files)(struct cgroup_subsys_state *,
+				    struct cgroup *, struct cftype *, bool);
+static struct ds_hook ctl_extra_populate_hook;
+static int (*ctl_extra_populate_orig)(struct cgroup_subsys_state *css);
+
+void ctl_extra_cfts_add(struct cftype *cfts)
+{
+	if (!cfts || ctl_extra_nr >= CTL_EXTRA_CFTS_MAX)
+		return;
+	ctl_extra_cfts[ctl_extra_nr++] = cfts;
+}
+
+DROID_LKM_ENTRY __nocfi noinline int
+droid_lkm_ctl_populate_wrap(struct cgroup_subsys_state *css)
+{
+	typeof(ctl_extra_populate_orig) orig =
+		ds_hook_call_orig(&ctl_extra_populate_hook,
+				  ctl_extra_populate_orig);
+	int ret, i;
+
+	if (!orig) {
+		ds_hook_leave(&ctl_extra_populate_hook);
+		return -ENOSYS;
+	}
+	ret = orig(css);
+	ds_hook_leave(&ctl_extra_populate_hook);
+
+	if (!ret && ctl_extra_only && ctl_extra_addrm_files && css &&
+	    !css->ss && css->cgroup &&
+	    (unsigned long)css->cgroup->root == ctl_extra_dfl_root) {
+		for (i = 0; i < ctl_extra_nr; i++) {
+			int err = ctl_extra_addrm_files(css, css->cgroup,
+							ctl_extra_cfts[i], true);
+			if (err)
+				pr_warn_ratelimited("[cgrouplimits] extra cftype add failed: %d\n",
+						    err);
+		}
+	}
+	return ret;
+}
+
+int ctl_extra_init(void)
+{
+	struct cgroup_subsys *mem;
+	unsigned long dfl;
+	int ret;
+
+	if (ctl_extra_only)
+		return 0;
+	if (!ctl_extra_nr)
+		return 0;
+
+	mem = (struct cgroup_subsys *)droid_lkm_misc_sym("memory_cgrp_subsys");
+	dfl = droid_lkm_misc_sym("cgrp_dfl_root");
+	if (!mem || !dfl)
+		return -ENOENT;
+	/* Normal setup: memory is on the default hierarchy and its dfl cftypes
+	 * already show up once subtree_control enables it. */
+	if ((unsigned long)mem->root == dfl)
+		return 0;
+
+	ctl_extra_addrm_files = (void *)droid_lkm_misc_sym("cgroup_addrm_files");
+	if (!ctl_extra_addrm_files)
+		return -ENOENT;
+	ctl_extra_dfl_root = dfl;
+	ctl_extra_only = true;
+	ret = ds_hook_install_text(&ctl_extra_populate_hook, "css_populate_dir",
+				   "droid_lkm_ctl_populate_wrap",
+				   (void **)&ctl_extra_populate_orig);
+	if (ret) {
+		ctl_extra_only = false;
+		return ret;
+	}
+	pr_info("[cgrouplimits] hybrid cgroup2 mode: emulated limits added as base files\n");
+	return 0;
+}
+
+void ctl_extra_exit(void)
+{
+	if (ctl_extra_populate_hook.live &&
+	    !ds_hook_remove(&ctl_extra_populate_hook))
+		ds_hook_warn("css_populate_dir hook remove failed\n");
+	ctl_extra_only = false;
 }

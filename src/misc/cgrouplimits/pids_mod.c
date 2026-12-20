@@ -493,6 +493,13 @@ static int ctl_subtree_pre(struct kprobe *p, struct pt_regs *regs)
 	if (has_enable)
 		return 0;
 
+	/* Hybrid cgroup2 has no dfl controller to enable; the base-file
+	 * fallback already exposes pids.max/cpu.max in every cgroup. */
+	if (ctl_extra_only) {
+		memset(buf, ' ', nbytes);
+		return 0;
+	}
+
 	/* 只剩 +pids 这类"我们发明的控制器" */
 	if (!saw_pids)
 		return 0;
@@ -1196,8 +1203,10 @@ static int __init __nocfi droid_lkm_pids_init(void)
 		ret = p_cgroup_add_dfl_cftypes(memory_ss, pids_max_files);
 		if (ret)
 			pids_err("cgroup_add_dfl_cftypes failed: %d\n", ret);
-		else
+		else {
 			ctl_live_files = true;
+			ctl_extra_cfts_add(pids_max_files);
+		}
 	}
 
 	/* 显示层 */

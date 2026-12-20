@@ -920,8 +920,10 @@ static int __init __nocfi droid_lkm_cpu_init(void)
 		ret = p_cgroup_add_dfl_cftypes(memory_ss, cpu_max_files);
 		if (ret)
 			cpu_err("cgroup_add_dfl_cftypes failed: %d\n", ret);
-		else
+		else {
 			cpu_files_live = true;
+			ctl_extra_cfts_add(cpu_max_files);
+		}
 	}
 
 	cpu_install_rmdir_probe();
