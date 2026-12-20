@@ -117,6 +117,7 @@ export function App() {
   const [selectedKmi, setSelectedKmi] = useState('');
   const [modMainEnabled, setModMainEnabled] = useState(true);
   const [modVendorEnabled, setModVendorEnabled] = useState(true);
+  const [modMiscEnabled, setModMiscEnabled] = useState(true);
   const [formMain, setFormMain] = useState<Record<string, string>>(() =>
     defaultStore(PARAMS_SCHEMA.common.concat(PARAMS_SCHEMA.diag))
   );
@@ -213,6 +214,10 @@ export function App() {
       setModVendorEnabled(
         snap.hasVendorKo && (hasMods ? parsed.modules.includes('droid_lkm_vendor') : true)
       );
+      setModMiscEnabled(
+        snap.kos.includes('droid_lkm_misc.ko') &&
+          (hasMods ? parsed.modules.includes('droid_lkm_misc') : true)
+      );
       setFormMain(harmonizeMainParams(mainDefs, backends));
       setFormVendor(vendorDefs);
       setExtraParams(nextExtras);
@@ -253,6 +258,8 @@ export function App() {
     const mods: string[] = [];
     if (modMainEnabled) mods.push('droid_lkm');
     if (snapshot?.hasVendorKo && modVendorEnabled) mods.push('droid_lkm_vendor');
+    if (snapshot?.kos.includes('droid_lkm_misc.ko') && modMiscEnabled)
+      mods.push('droid_lkm_misc');
 
     const extraFor = (mod: 'droid_lkm' | 'droid_lkm_vendor') =>
       extraParams
@@ -278,12 +285,17 @@ export function App() {
     lines.push(`modules=${mods.join(' ')}`);
     if (fullMain) lines.push(`droid_lkm=${fullMain}`);
     if (fullVendor) lines.push(`droid_lkm_vendor=${fullVendor}`);
+    const savedMisc = snapshot
+      ? parseSavedConfig(snapshot.savedConfigText).droid_lkm_misc || ''
+      : '';
+    if (savedMisc) lines.push(`droid_lkm_misc=${savedMisc}`);
     return lines.join('\n');
   }, [
     snapshot,
     selectedKmi,
     modMainEnabled,
     modVendorEnabled,
+    modMiscEnabled,
     formMain,
     formVendor,
     extraParams,
@@ -413,6 +425,7 @@ export function App() {
     setSelectedKmi(snapshot && snapshot.kmis.length > 1 ? snapshot.kmis[0] : '');
     setModMainEnabled(true);
     setModVendorEnabled(Boolean(snapshot?.hasVendorKo));
+    setModMiscEnabled(Boolean(snapshot?.kos.includes('droid_lkm_misc.ko')));
     setFormMain(effectiveMainDefaults(activeBackends));
     setFormVendor(defaultStore(PARAMS_SCHEMA.vendor));
     setExtraParams([]);

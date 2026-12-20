@@ -21,9 +21,13 @@ compatibility.
 | **6.12** | Android 16 | `android16-6.12` |
 | **6.18** | Android 17 | `android17-6.18` |
 
-The optional `droid_lkm_misc.ko` is built for 5.15 through 6.12 (`devtmpfs`,
+The optional `droid_lkm_misc.ko` is built for 5.15 through 6.18 (`devtmpfs`,
 `xt_addrtype`, and fake user namespaces for selected sandbox workloads;
-rootless containers are unsupported).
+rootless containers are unsupported). On 5.15 / 6.18 it also supplies the
+missing Droidspaces container features: the IPv6 NAT `nat` table (using the
+kernel's IPv6 MASQUERADE target), macvlan, cgroup pids/cpu limit emulation
+(automatically skipped when the kernel has the real controllers), and the
+uart attribute read guard.
 
 With `CONFIG_PID_NS=n`, the `main` backend retains published PID namespaces
 until reboot because the kernel can still hold uncounted references. The

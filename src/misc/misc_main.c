@@ -17,6 +17,19 @@
 #include "devtmpfs/devtmpfs.h"
 #include "userns/userns.h"
 
+#ifdef DROID_MISC_DS
+int droid_pids_component_init(void);
+void droid_pids_component_exit(void);
+int droid_cpu_component_init(void);
+void droid_cpu_component_exit(void);
+int droid_uart_guard_component_init(void);
+void droid_uart_guard_component_exit(void);
+int droid_ip6nat_component_init(void);
+void droid_ip6nat_component_exit(void);
+int droid_macvlan_component_init(void);
+void droid_macvlan_component_exit(void);
+#endif
+
 bool droid_lkm_misc_verbose;
 
 static unsigned long __nocfi droid_lkm_misc_hk_resolve(const char *name)
@@ -33,6 +46,13 @@ static const struct hk_env droid_lkm_misc_hk_env = {
 static bool droid_lkm_misc_xt_enable = true;
 static bool droid_lkm_misc_userns_enable = true;
 static bool droid_lkm_misc_devtmpfs_enable = true;
+#ifdef DROID_MISC_DS
+static bool droid_lkm_misc_pids_enable = true;
+static bool droid_lkm_misc_cpu_enable = true;
+static bool droid_lkm_misc_uart_guard_enable = true;
+static bool droid_lkm_misc_ip6nat_enable = true;
+static bool droid_lkm_misc_macvlan_enable = true;
+#endif
 
 module_param_named(verbose, droid_lkm_misc_verbose, bool, 0444);
 MODULE_PARM_DESC(verbose, "log symbol probes and every registered item");
@@ -46,11 +66,35 @@ MODULE_PARM_DESC(userns, "offer the /proc/<pid>/ns/user entry and the fake user 
 module_param_named(devtmpfs, droid_lkm_misc_devtmpfs_enable, bool, 0444);
 MODULE_PARM_DESC(devtmpfs, "offer the devtmpfs filesystem the kernel was built without");
 
+#ifdef DROID_MISC_DS
+module_param_named(pids, droid_lkm_misc_pids_enable, bool, 0444);
+MODULE_PARM_DESC(pids, "emulate the pids cgroup controller (pids.max)");
+
+module_param_named(cpu, droid_lkm_misc_cpu_enable, bool, 0444);
+MODULE_PARM_DESC(cpu, "emulate the cpu cgroup controller (cpu.max)");
+
+module_param_named(uart_guard, droid_lkm_misc_uart_guard_enable, bool, 0444);
+MODULE_PARM_DESC(uart_guard, "guard uart_get_info/console_show against a corrupt tty_port");
+
+module_param_named(ip6nat, droid_lkm_misc_ip6nat_enable, bool, 0444);
+MODULE_PARM_DESC(ip6nat, "register the IPv6 nat table (IP6_NF_NAT)");
+
+module_param_named(macvlan, droid_lkm_misc_macvlan_enable, bool, 0444);
+MODULE_PARM_DESC(macvlan, "register the macvlan netdevice driver (CONFIG_MACVLAN)");
+#endif
+
 module_param_named(captrace, droid_lkm_userns_captrace_on, bool, 0444);
 MODULE_PARM_DESC(captrace, "log every capability decision refused for a container task");
 
 static bool droid_lkm_misc_userns_up;
 static bool droid_lkm_misc_hk_up;
+#ifdef DROID_MISC_DS
+static bool droid_lkm_misc_pids_up;
+static bool droid_lkm_misc_cpu_up;
+static bool droid_lkm_misc_uart_guard_up;
+static bool droid_lkm_misc_ip6nat_up;
+static bool droid_lkm_misc_macvlan_up;
+#endif
 
 /*
  * write 1 to drop devtmpfs' internal mount, which is what keeps a module reference alive
@@ -140,6 +184,83 @@ static int __init droid_lkm_misc_init(void)
 		droid_lkm_misc_report("userns", "off", "userns=0");
 	}
 
+#ifdef DROID_MISC_DS
+	if (droid_lkm_misc_pids_enable) {
+		if (droid_lkm_misc_sym("pids_cgrp_subsys")) {
+			droid_lkm_misc_report("pids", "kernel",
+					      "CONFIG_CGROUP_PIDS=y");
+		} else {
+			ret = droid_pids_component_init();
+			if (ret) {
+				droid_lkm_misc_warn("pids unavailable: %d\n", ret);
+				droid_lkm_misc_report("pids", "unsupported", "init failed");
+			} else {
+				droid_lkm_misc_pids_up = true;
+				droid_lkm_misc_report("pids", "ready", "pids.max emulated");
+			}
+		}
+	} else {
+		droid_lkm_misc_report("pids", "off", "pids=0");
+	}
+
+	if (droid_lkm_misc_cpu_enable) {
+		if (droid_lkm_misc_sym("cpu_max_write")) {
+			droid_lkm_misc_report("cpu", "kernel",
+					      "CONFIG_CFS_BANDWIDTH=y");
+		} else {
+			ret = droid_cpu_component_init();
+			if (ret) {
+				droid_lkm_misc_warn("cpu unavailable: %d\n", ret);
+				droid_lkm_misc_report("cpu", "unsupported", "init failed");
+			} else {
+				droid_lkm_misc_cpu_up = true;
+				droid_lkm_misc_report("cpu", "ready", "cpu.max emulated");
+			}
+		}
+	} else {
+		droid_lkm_misc_report("cpu", "off", "cpu=0");
+	}
+
+	if (droid_lkm_misc_ip6nat_enable) {
+		ret = droid_ip6nat_component_init();
+		if (ret) {
+			droid_lkm_misc_warn("ip6nat unavailable: %d\n", ret);
+			droid_lkm_misc_report("ip6nat", "unsupported", "init failed");
+		} else {
+			droid_lkm_misc_ip6nat_up = true;
+			droid_lkm_misc_report("ip6nat", "ready", "IPv6 nat table registered");
+		}
+	} else {
+		droid_lkm_misc_report("ip6nat", "off", "ip6nat=0");
+	}
+
+	if (droid_lkm_misc_macvlan_enable) {
+		ret = droid_macvlan_component_init();
+		if (ret) {
+			droid_lkm_misc_warn("macvlan unavailable: %d\n", ret);
+			droid_lkm_misc_report("macvlan", "unsupported", "init failed");
+		} else {
+			droid_lkm_misc_macvlan_up = true;
+			droid_lkm_misc_report("macvlan", "ready", "macvlan driver registered");
+		}
+	} else {
+		droid_lkm_misc_report("macvlan", "off", "macvlan=0");
+	}
+
+	if (droid_lkm_misc_uart_guard_enable) {
+		ret = droid_uart_guard_component_init();
+		if (ret) {
+			droid_lkm_misc_warn("uart_guard unavailable: %d\n", ret);
+			droid_lkm_misc_report("uart_guard", "unsupported", "init failed");
+		} else {
+			droid_lkm_misc_uart_guard_up = true;
+			droid_lkm_misc_report("uart_guard", "ready", "uart guards installed");
+		}
+	} else {
+		droid_lkm_misc_report("uart_guard", "off", "uart_guard=0");
+	}
+#endif
+
 	ds_hook_report();
 	return 0;
 
@@ -156,6 +277,28 @@ err_proc:
 
 static void __exit droid_lkm_misc_exit(void)
 {
+#ifdef DROID_MISC_DS
+	if (droid_lkm_misc_uart_guard_up) {
+		droid_uart_guard_component_exit();
+		droid_lkm_misc_uart_guard_up = false;
+	}
+	if (droid_lkm_misc_macvlan_up) {
+		droid_macvlan_component_exit();
+		droid_lkm_misc_macvlan_up = false;
+	}
+	if (droid_lkm_misc_ip6nat_up) {
+		droid_ip6nat_component_exit();
+		droid_lkm_misc_ip6nat_up = false;
+	}
+	if (droid_lkm_misc_cpu_up) {
+		droid_cpu_component_exit();
+		droid_lkm_misc_cpu_up = false;
+	}
+	if (droid_lkm_misc_pids_up) {
+		droid_pids_component_exit();
+		droid_lkm_misc_pids_up = false;
+	}
+#endif
 	if (droid_lkm_misc_userns_up) {
 		droid_lkm_userns_exit();
 		droid_lkm_misc_userns_up = false;

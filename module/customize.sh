@@ -124,6 +124,26 @@ seed_data() {
         cp -f "$MODPATH/config.conf" "$DATA/config.conf"
         chmod 0644 "$DATA/config.conf"
     fi
+    # Keep existing user configs, but add modules shipped by a newer build.
+    _cfg="$DATA/config.conf"
+    _cur=$(sed -n 's/^modules=//p' "$_cfg" 2>/dev/null | tail -n 1)
+    _add=""
+    for _f in "$MODPATH/bin/$first_kmi"/*.ko; do
+        [ -f "$_f" ] || continue
+        _m=${_f##*/}
+        _m=${_m%.ko}
+        case " $_cur $_add " in
+            *" $_m "*) ;;
+            *) _add="${_add:+$_add }$_m" ;;
+        esac
+    done
+    if [ -n "$_add" ]; then
+        _tmp="$_cfg.tmp"
+        {
+            grep -v '^modules=' "$_cfg" 2>/dev/null || true
+            printf 'modules=%s %s\n' "$_cur" "$_add"
+        } > "$_tmp" && mv -f "$_tmp" "$_cfg" && chmod 0644 "$_cfg"
+    fi
     seed_variant_fixup "$DATA/config.conf"
     rm -f "$DATA/blocked" "$DATA/insmod"
 }

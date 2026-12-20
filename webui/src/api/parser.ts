@@ -49,6 +49,7 @@ export function parseSavedConfig(text: string): SavedConfigMap {
     modules: (raw.modules || '').split(/\s+/).filter(Boolean),
     droid_lkm: raw.droid_lkm || '',
     droid_lkm_vendor: raw.droid_lkm_vendor || '',
+    droid_lkm_misc: raw.droid_lkm_misc || '',
     raw
   };
 }

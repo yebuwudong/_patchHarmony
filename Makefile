@@ -29,11 +29,28 @@ DLC_VENDOR_OBJS := src/compat/vendor/compat_main.o src/compat/vendor/ghost.o \
 droid_lkm_vendor-y := $(DLC_VENDOR_OBJS) $(DEPS_OBJS_ALL)
 
 # third ko in the same Kbuild: container scoped kernel features stock GKI leaves
-# out (devtmpfs, fake userns, xt_addrtype). it starts at 5.15: 5.10 predates the
-# ns_common refcount and the owner plumbing the user namespace work is built on,
-# and 6.18 devtmpfs VFS signatures still need porting
-MISC_OPT := $(strip $(if $(filter 5.15 6.1 6.6 6.12,$(VENDOR_VER)),m,))
+# out (devtmpfs, fake userns, xt_addrtype, macvlan, IPv6 NAT, cgroup limits).
+# it starts at 5.15: 5.10 predates the ns_common refcount and the owner plumbing
+# the user namespace work is built on.
+MISC_OPT := $(strip $(if $(filter 5.15 6.1 6.6 6.12 6.18,$(VENDOR_VER)),m,))
 obj-$(MISC_OPT) += droid_lkm_misc.o
+# The macvlan source comes from the matching kernel tree (GPL-2.0); the two
+# patched copies are kept for the 5.15 / 6.18 layouts. Other KMIs keep the old
+# misc-only build.
+MISC_DS_OPT := $(strip $(if $(filter 5.15 6.18,$(VENDOR_VER)),1,))
+MACVLAN_OBJ := $(if $(filter 5.15,$(VENDOR_VER)),src/misc/macvlan/macvlan_515.o,$(if $(filter 6.18,$(VENDOR_VER)),src/misc/macvlan/macvlan_618.o,))
+ifeq ($(MISC_DS_OPT),1)
+DLM_EXTRA_OBJS := \
+	src/misc/cgrouplimits/common.o \
+	src/misc/cgrouplimits/pids_mod.o \
+	src/misc/cgrouplimits/cpu_mod.o \
+	src/misc/cgrouplimits/uart_guard.o \
+	src/misc/ip6nat/ip6table_nat_core.o \
+	src/misc/ip6nat/ip6t_nat_shim.o \
+	$(MACVLAN_OBJ)
+else
+DLM_EXTRA_OBJS :=
+endif
 DLM_OBJS := src/misc/misc_main.o \
 	src/misc/misc_ksym.o \
 	src/misc/misc_layout.o \
@@ -54,7 +71,8 @@ DLM_OBJS := src/misc/misc_main.o \
 	src/misc/userns/userns_selftest.o \
 	src/misc/userns/userns_captrace.o \
 	src/misc/userns/userns_lsm.o \
-	src/misc/userns/userns_hooks.o
+	src/misc/userns/userns_hooks.o \
+	$(DLM_EXTRA_OBJS)
 droid_lkm_misc-y := $(DLM_OBJS) $(DEPS_OBJS_ALL)
 
 # the locked unmap entry moved twice, pick the unit by what the target kernel
@@ -133,7 +151,8 @@ ccflags-y += -I$(src)/src/main/ipcns -I$(src)/src/main/ipcns/sysv
 ccflags-y += -I$(src)/src/main/ipcns/mqueue -I$(src)/src/main/ipcns/sysctl
 ccflags-y += -I$(src)/src/main/ipcns/compat
 ccflags-y += -I$(src)/src/misc -I$(src)/src/misc/xt -I$(src)/src/misc/userns
-ccflags-y += -I$(src)/src/misc/devtmpfs
+ccflags-y += -I$(src)/src/misc/devtmpfs -I$(src)/src/misc/cgrouplimits \
+	-I$(src)/src/misc/ip6nat -I$(src)/src/misc/macvlan
 ccflags-y += $(addprefix -I$(src)/,$(DEPS_INCS_ALL))
 
 # devtmpfs is the one file that reaches into the target kernel's own tree, for
@@ -141,6 +160,25 @@ ccflags-y += $(addprefix -I$(src)/,$(DEPS_INCS_ALL))
 # the way they always have. kbuild keys a per-file flag on the path relative to
 # $(obj), not on the basename, and every source here lives in a subdirectory
 CFLAGS_src/misc/devtmpfs/devtmpfs.o += -I$(KDIR)/source
+# The legacy ip6table_nat source calls the unexported / trimmed symbols under
+# their upstream names; the shim header renames those calls to the runtime
+# resolved wrappers before any kernel header is parsed.
+CFLAGS_src/misc/ip6nat/ip6table_nat_core.o += \
+	-include $(src)/src/misc/ip6nat/ip6t_nat_shim.h
+# macvlan.c is copied from drivers/net/macvlan.c and compiled as a component
+# of this module, not as a standalone module.
+CFLAGS_src/misc/macvlan/macvlan_515.o += -DCONFIG_MACVLAN=1 -DDROID_COMPONENT_BUILD
+CFLAGS_src/misc/macvlan/macvlan_618.o += -DCONFIG_MACVLAN=1 -DDROID_COMPONENT_BUILD
+# The cgroup / ip6nat / macvlan components expose component init/exit names
+# when DROID_COMPONENT_BUILD is set.
+ifeq ($(MISC_DS_OPT),1)
+ccflags-y += -DDROID_COMPONENT_BUILD -DDROID_MISC_DS
+# The imported cgrouplimits / ip6nat sources were written for an older
+# compiler policy and keep their diagnostics under control the same way the
+# upstream project does; GKI builds enable -Werror, so keep them non-fatal.
+ccflags-y += -Wno-unused-variable -Wno-incompatible-function-pointer-types \
+	-Wno-gcc-compat -Wno-unused-but-set-variable
+endif
 
 # 6.18 turns on -Wmissing-prototypes, and this module both defines kernel
 # names the newer kernel stops declaring and exposes entry points through

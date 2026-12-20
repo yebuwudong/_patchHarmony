@@ -56,6 +56,7 @@
 #include <linux/ramfs.h>
 #include <linux/shmem_fs.h>
 #include <linux/mount.h>
+#include <linux/fs_context.h>
 #include <uapi/linux/mount.h>
 #include <linux/stat.h>
 #include <linux/version.h>
@@ -83,13 +84,22 @@ struct droid_lkm_devtmpfs_ksym {
 	typeof(&vfs_kern_mount)		vfs_kern_mount;
 	typeof(&register_filesystem)	register_filesystem;
 	typeof(&unregister_filesystem)	unregister_filesystem;
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 18, 0)
 	typeof(&reconfigure_single)	reconfigure_single;
+#else
+	typeof(&fs_context_for_reconfigure) fs_context_for_reconfigure;
+	typeof(&put_fs_context)		put_fs_context;
+#endif
 	typeof(&deactivate_locked_super) deactivate_locked_super;
 	typeof(&kern_unmount)		kern_unmount;
 	typeof(&shmem_init_fs_context)	shmem_init_fs_context;
 	typeof(&kill_litter_super)	kill_litter_super;
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 18, 0)
 	typeof(&lookup_one_len)		lookup_one_len;
+#else
+	typeof(&lookup_one)		lookup_one;
+#endif
 	/* namespaced export (VFS_internal_...), so resolved rather than imported */
 	typeof(&dget_parent)		dget_parent;
 	typeof(&vfs_mknod)		vfs_mknod;
@@ -102,8 +112,10 @@ struct droid_lkm_devtmpfs_ksym {
 	typeof(&device_get_devnode)	device_get_devnode;
 	/* the worker creates nodes as the loader, not as the kernel domain */
 	typeof(&get_task_cred)		get_task_cred;
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 18, 0)
 	typeof(&override_creds)		override_creds;
 	typeof(&revert_creds)		revert_creds;
+#endif
 	const struct class		*block_class;
 	/* every device the driver core knows, walked once to fill the tree */
 	struct kset			*devices_kset;
@@ -147,6 +159,7 @@ static struct droid_lkm_devtmpfs_req *droid_lkm_devtmpfs_requests;
 /* mount setup against teardown, so a release cannot kill the superblock mid mount */
 static DEFINE_MUTEX(droid_lkm_devtmpfs_lock);
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 18, 0)
 static DROID_LKM_ENTRY __nocfi noinline struct dentry *droid_lkm_devtmpfs_public_mount(struct file_system_type *fs_type,
 						      int flags, const char *dev_name,
 						      void *data)
@@ -190,6 +203,107 @@ static DROID_LKM_ENTRY __nocfi noinline struct dentry *droid_lkm_devtmpfs_public
 
 	return root;
 }
+#else
+/*
+ * 6.18 removed reconfigure_single() and the devtmpfs driver mounts its shared
+ * superblock through a dedicated fs_context whose get_tree() attaches the
+ * existing root.  Keep the same shape here: the public mount context parses
+ * options into an inner reconfigure context, then get_tree() returns the
+ * internal superblock's root with s_umount still write-locked.
+ */
+struct droid_lkm_devtmpfs_context {
+	struct fs_context *fc;
+};
+
+static void droid_lkm_devtmpfs_context_free(struct fs_context *fc)
+{
+	struct droid_lkm_devtmpfs_context *ctx = fc->fs_private;
+
+	if (ctx) {
+		if (ctx->fc)
+			droid_lkm_devtmpfs_ks.put_fs_context(ctx->fc);
+		kfree(ctx);
+	}
+}
+
+static int droid_lkm_devtmpfs_context_parse_param(struct fs_context *fc,
+						  struct fs_parameter *param)
+{
+	struct droid_lkm_devtmpfs_context *ctx = fc->fs_private;
+
+	return ctx->fc->ops->parse_param(ctx->fc, param);
+}
+
+static int droid_lkm_devtmpfs_context_parse_monolithic(struct fs_context *fc,
+						       void *data)
+{
+	struct droid_lkm_devtmpfs_context *ctx = fc->fs_private;
+
+	if (ctx->fc->ops->parse_monolithic)
+		return ctx->fc->ops->parse_monolithic(ctx->fc, data);
+	return generic_parse_monolithic(ctx->fc, data);
+}
+
+static int droid_lkm_devtmpfs_public_get_tree(struct fs_context *fc)
+{
+	struct droid_lkm_devtmpfs_context *ctx = fc->fs_private;
+	struct super_block *sb;
+	int err;
+
+	if (!droid_lkm_devtmpfs_mnt)
+		return -ENODEV;
+
+	sb = droid_lkm_devtmpfs_mnt->mnt_sb;
+	atomic_inc(&sb->s_active);
+	down_write(&sb->s_umount);
+
+	if (ctx->fc->ops->reconfigure) {
+		err = ctx->fc->ops->reconfigure(ctx->fc);
+		if (err) {
+			droid_lkm_devtmpfs_ks.deactivate_locked_super(sb);
+			return err;
+		}
+	}
+
+	fc->root = dget(sb->s_root);
+	return 0;
+}
+
+static const struct fs_context_operations droid_lkm_devtmpfs_context_ops = {
+	.free			= droid_lkm_devtmpfs_context_free,
+	.parse_param		= droid_lkm_devtmpfs_context_parse_param,
+	.parse_monolithic	= droid_lkm_devtmpfs_context_parse_monolithic,
+	.get_tree		= droid_lkm_devtmpfs_public_get_tree,
+};
+
+static DROID_LKM_ENTRY __nocfi noinline int
+droid_lkm_devtmpfs_public_init_fs_context(struct fs_context *fc)
+{
+	struct droid_lkm_devtmpfs_context *ctx;
+
+	if (!droid_lkm_devtmpfs_mnt)
+		return -ENODEV;
+
+	ctx = kzalloc(sizeof(*ctx), GFP_KERNEL);
+	if (!ctx)
+		return -ENOMEM;
+
+	ctx->fc = droid_lkm_devtmpfs_ks.fs_context_for_reconfigure(
+		droid_lkm_devtmpfs_mnt->mnt_root,
+		droid_lkm_devtmpfs_mnt->mnt_sb->s_flags, MS_RMT_MASK);
+	if (IS_ERR(ctx->fc)) {
+		int err = PTR_ERR(ctx->fc);
+
+		ctx->fc = NULL;
+		kfree(ctx);
+		return err;
+	}
+
+	fc->fs_private = ctx;
+	fc->ops = &droid_lkm_devtmpfs_context_ops;
+	return 0;
+}
+#endif
 
 /* VFS must see typed module callbacks: kallsyms may return the function
  * body rather than the canonical Clang CFI jump-table entry.
@@ -216,7 +330,11 @@ static struct file_system_type droid_lkm_devtmpfs_internal_type = {
 
 static struct file_system_type droid_lkm_devtmpfs_type = {
 	.name		= "devtmpfs",
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 18, 0)
 	.mount		= droid_lkm_devtmpfs_public_mount,
+#else
+	.init_fs_context = droid_lkm_devtmpfs_public_init_fs_context,
+#endif
 };
 
 static int droid_lkm_devtmpfs_submit(struct droid_lkm_devtmpfs_req *req,
@@ -323,6 +441,19 @@ static inline void *droid_lkm_devtmpfs_idmap(void)
 }
 #endif
 
+static __nocfi struct dentry *droid_lkm_devtmpfs_lookup(const char *name,
+							struct dentry *base, int len)
+{
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0)
+	struct qstr q = QSTR_LEN(name, len);
+
+	return droid_lkm_devtmpfs_ks.lookup_one(droid_lkm_devtmpfs_idmap(),
+						&q, base);
+#else
+	return droid_lkm_devtmpfs_ks.lookup_one_len(name, base, len);
+#endif
+}
+
 /* walk the name inside the internal mount, create dirs, return the leaf length and its parent */
 static __nocfi noinline int droid_lkm_devtmpfs_parent(const char *name, struct dentry **parent_out,
 				     const char **leaf_out)
@@ -357,7 +488,7 @@ static __nocfi noinline int droid_lkm_devtmpfs_parent(const char *name, struct d
 		}
 
 		inode_lock_nested(d_inode(parent), I_MUTEX_PARENT);
-		next = droid_lkm_devtmpfs_ks.lookup_one_len(s, parent, len);
+		next = droid_lkm_devtmpfs_lookup(s, parent, len);
 		if (IS_ERR(next)) {
 			inode_unlock(d_inode(parent));
 			err = PTR_ERR(next);
@@ -401,7 +532,7 @@ static __nocfi noinline int droid_lkm_devtmpfs_handle_create(const char *nodenam
 		return len;
 
 	inode_lock_nested(d_inode(parent), I_MUTEX_PARENT);
-	dentry = droid_lkm_devtmpfs_ks.lookup_one_len(leaf, parent, len);
+	dentry = droid_lkm_devtmpfs_lookup(leaf, parent, len);
 	if (IS_ERR(dentry)) {
 		err = PTR_ERR(dentry);
 		goto out_unlock;
@@ -496,7 +627,7 @@ static __nocfi noinline int droid_lkm_devtmpfs_handle_remove(const char *nodenam
 		return len;
 
 	inode_lock_nested(d_inode(parent), I_MUTEX_PARENT);
-	dentry = droid_lkm_devtmpfs_ks.lookup_one_len(leaf, parent, len);
+	dentry = droid_lkm_devtmpfs_lookup(leaf, parent, len);
 	if (IS_ERR(dentry)) {
 		err = PTR_ERR(dentry);
 		goto out_unlock;
@@ -562,8 +693,13 @@ static __nocfi noinline int droid_lkm_devtmpfs_thread_fn(void *p)
 {
 	const struct cred *old_cred = NULL;
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0)
+	if (droid_lkm_devtmpfs_node_cred)
+		old_cred = override_creds(droid_lkm_devtmpfs_node_cred);
+#else
 	if (droid_lkm_devtmpfs_ks.override_creds && droid_lkm_devtmpfs_node_cred)
 		old_cred = droid_lkm_devtmpfs_ks.override_creds(droid_lkm_devtmpfs_node_cred);
+#endif
 
 	while (!kthread_should_stop()) {
 		spin_lock(&droid_lkm_devtmpfs_req_lock);
@@ -589,8 +725,13 @@ static __nocfi noinline int droid_lkm_devtmpfs_thread_fn(void *p)
 	}
 	__set_current_state(TASK_RUNNING);
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0)
+	if (old_cred)
+		revert_creds(old_cred);
+#else
 	if (droid_lkm_devtmpfs_ks.revert_creds && old_cred)
 		droid_lkm_devtmpfs_ks.revert_creds(old_cred);
+#endif
 
 	return 0;
 }
@@ -680,12 +821,21 @@ static int droid_lkm_devtmpfs_resolve(void)
 		{ "vfs_kern_mount",	(void **)&droid_lkm_devtmpfs_ks.vfs_kern_mount },
 		{ "register_filesystem", (void **)&droid_lkm_devtmpfs_ks.register_filesystem },
 		{ "unregister_filesystem", (void **)&droid_lkm_devtmpfs_ks.unregister_filesystem },
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 18, 0)
 		{ "reconfigure_single",	(void **)&droid_lkm_devtmpfs_ks.reconfigure_single },
+#else
+		{ "fs_context_for_reconfigure",	(void **)&droid_lkm_devtmpfs_ks.fs_context_for_reconfigure },
+		{ "put_fs_context",	(void **)&droid_lkm_devtmpfs_ks.put_fs_context },
+#endif
 		{ "deactivate_locked_super", (void **)&droid_lkm_devtmpfs_ks.deactivate_locked_super },
 		{ "kern_unmount",	(void **)&droid_lkm_devtmpfs_ks.kern_unmount },
 		{ "shmem_init_fs_context", (void **)&droid_lkm_devtmpfs_ks.shmem_init_fs_context },
 		{ "kill_litter_super",	(void **)&droid_lkm_devtmpfs_ks.kill_litter_super },
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 18, 0)
 		{ "lookup_one_len",	(void **)&droid_lkm_devtmpfs_ks.lookup_one_len },
+#else
+		{ "lookup_one",		(void **)&droid_lkm_devtmpfs_ks.lookup_one },
+#endif
 		{ "dget_parent",	(void **)&droid_lkm_devtmpfs_ks.dget_parent },
 		{ "vfs_mknod",		(void **)&droid_lkm_devtmpfs_ks.vfs_mknod },
 		{ "vfs_mkdir",		(void **)&droid_lkm_devtmpfs_ks.vfs_mkdir },
@@ -695,8 +845,10 @@ static int droid_lkm_devtmpfs_resolve(void)
 		{ "vfs_getattr",	(void **)&droid_lkm_devtmpfs_ks.vfs_getattr },
 		{ "device_get_devnode",	(void **)&droid_lkm_devtmpfs_ks.device_get_devnode },
 		{ "get_task_cred",	(void **)&droid_lkm_devtmpfs_ks.get_task_cred },
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 18, 0)
 		{ "override_creds",	(void **)&droid_lkm_devtmpfs_ks.override_creds },
 		{ "revert_creds",	(void **)&droid_lkm_devtmpfs_ks.revert_creds },
+#endif
 		{ "block_class",	(void **)&droid_lkm_devtmpfs_ks.block_class },
 	};
 	unsigned long devices_kset;

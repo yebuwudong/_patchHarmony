@@ -19,8 +19,11 @@
 | **6.12** | Android 16 | `android16-6.12` |
 | **6.18** | Android 17 | `android17-6.18` |
 
-仅 5.15 至 6.12 构建可选模块 `droid_lkm_misc.ko`（提供 `devtmpfs`、`xt_addrtype`
-及面向部分沙盒场景的模拟用户命名空间，**不支持 Rootless 容器**）。
+5.15 至 6.18 额外构建 `droid_lkm_misc.ko`（提供 `devtmpfs`、`xt_addrtype`、
+面向部分沙盒场景的模拟用户命名空间，**不支持 Rootless 容器**）。在 5.15 / 6.18 上
+它还补齐 Droidspaces 缺少的容器能力：IPv6 NAT `nat` 表（配合内核自带的 IPv6
+MASQUERADE target）、macvlan、cgroup pids/cpu 限额仿真（内核已启用时自动跳过仿真）
+以及 uart 属性读取保护。
 
 在 `CONFIG_PID_NS=n` 的内核上，内核仍可能持有未计数的引用，因此 `main` 后端将已发布的
 PID 命名空间保留到重启。每次启动全局累计上限为 4096 个，达到上限后新建返回 `ENOSPC`。

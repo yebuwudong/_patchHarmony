@@ -118,5 +118,6 @@ export interface SavedConfigMap {
   modules: string[];
   droid_lkm: string;
   droid_lkm_vendor: string;
+  droid_lkm_misc?: string;
   raw: Record<string, string>;
 }

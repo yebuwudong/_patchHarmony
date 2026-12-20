@@ -119,6 +119,7 @@ export async function fetchStatus(): Promise<StatusSnapshot> {
     '    done',
     '    for f in "$MODDIR"/bin/"$FIRST_KMI"/droid_lkm.ko; do [ -f "$f" ] && MODS="droid_lkm"; break; done',
     '    for f in "$MODDIR"/bin/"$FIRST_KMI"/droid_lkm_vendor.ko; do [ -f "$f" ] && { MODS="${MODS:+$MODS }droid_lkm_vendor"; break; }; done',
+    '    for f in "$MODDIR"/bin/"$FIRST_KMI"/droid_lkm_misc.ko; do [ -f "$f" ] && { MODS="${MODS:+$MODS }droid_lkm_misc"; break; }; done',
     '    if [ -n "$MODS" ]; then',
     '      printf "modules=%s\\n" "$MODS" > "$DATA/config.conf" && chmod 0644 "$DATA/config.conf"',
     '    fi',
