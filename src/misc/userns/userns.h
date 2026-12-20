@@ -49,6 +49,7 @@ struct droid_lkm_userns {
 	/* a map was written through the proc file; the default map is not a write */
 	bool uid_written;
 	bool gid_written;
+	bool projid_written;
 };
 
 int droid_lkm_userns_init(void);

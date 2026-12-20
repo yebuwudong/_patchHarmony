@@ -282,19 +282,29 @@ static int droid_lkm_userns_proc_release(struct inode *inode, struct file *file)
 
 static ssize_t droid_lkm_userns_map_read(char __user *ubuf, size_t count,
 					 loff_t *ppos, struct user_namespace *ns,
-					 bool is_uid)
+					 int kind)
 {
 	struct droid_lkm_userns *u = droid_lkm_userns_from_ns(ns);
 	struct uid_gid_map map;
 	char text[DROID_LKM_USERNS_MAP_TEXT];
 	int len;
 
-	if (u)
-		droid_lkm_userns_map_snapshot(u, is_uid, &map);
-	else if (ns && ns == droid_lkm_userns_init_uns)
-		map = is_uid ? ns->uid_map : ns->gid_map;
-	else
+	if (u) {
+		const struct uid_gid_map *src =
+			kind == 0 ? &u->uns.uid_map :
+			kind == 1 ? &u->uns.gid_map : &u->uns.projid_map;
+		unsigned int seq;
+
+		do {
+			seq = read_seqcount_begin(&u->map_seq);
+			map = *src;
+		} while (read_seqcount_retry(&u->map_seq, seq));
+	} else if (ns && ns == droid_lkm_userns_init_uns) {
+		map = kind == 0 ? ns->uid_map :
+		      kind == 1 ? ns->gid_map : ns->projid_map;
+	} else {
 		return -EIO;
+	}
 
 	len = droid_lkm_userns_map_text(&map, text, sizeof(text));
 	return len < 0 ? len : droid_lkm_misc_proc_read_text(ubuf, count, ppos, text, len);
@@ -348,7 +358,7 @@ static bool droid_lkm_userns_map_permitted(const struct file *file,
 }
 
 static ssize_t droid_lkm_userns_map_write_internal(struct file *file, const char __user *ubuf,
-						   size_t count, loff_t *ppos, bool is_uid)
+						   size_t count, loff_t *ppos, int kind)
 {
 	struct user_namespace *ns = file->private_data;
 	struct droid_lkm_userns *u;
@@ -357,6 +367,7 @@ static ssize_t droid_lkm_userns_map_write_internal(struct file *file, const char
 	unsigned long flags;
 	char text[DROID_LKM_USERNS_MAP_TEXT];
 	bool *written;
+	bool is_uid = kind != 1;
 	int ret, i;
 
 	/* upstream: one write, at the beginning, of less than a page */
@@ -374,8 +385,10 @@ static ssize_t droid_lkm_userns_map_write_internal(struct file *file, const char
 	if (!u)
 		return -EPERM;
 
-	map = is_uid ? &ns->uid_map : &ns->gid_map;
-	written = is_uid ? &u->uid_written : &u->gid_written;
+	map = kind == 0 ? &ns->uid_map :
+	      kind == 1 ? &ns->gid_map : &ns->projid_map;
+	written = kind == 0 ? &u->uid_written :
+		  kind == 1 ? &u->gid_written : &u->projid_written;
 
 	if (!count)
 		return -EINVAL;
@@ -450,25 +463,39 @@ out:
 static ssize_t droid_lkm_userns_uid_map_write(struct file *file, const char __user *ubuf,
 					      size_t count, loff_t *ppos)
 {
-	return droid_lkm_userns_map_write_internal(file, ubuf, count, ppos, true);
+	return droid_lkm_userns_map_write_internal(file, ubuf, count, ppos, 0);
 }
 
 static ssize_t droid_lkm_userns_gid_map_write(struct file *file, const char __user *ubuf,
 					      size_t count, loff_t *ppos)
 {
-	return droid_lkm_userns_map_write_internal(file, ubuf, count, ppos, false);
+	return droid_lkm_userns_map_write_internal(file, ubuf, count, ppos, 1);
+}
+
+static ssize_t droid_lkm_userns_projid_map_write(struct file *file,
+						 const char __user *ubuf,
+						 size_t count, loff_t *ppos)
+{
+	return droid_lkm_userns_map_write_internal(file, ubuf, count, ppos, 2);
 }
 
 static ssize_t droid_lkm_userns_uid_map_read(struct file *file, char __user *ubuf,
 					     size_t count, loff_t *ppos)
 {
-	return droid_lkm_userns_map_read(ubuf, count, ppos, file->private_data, true);
+	return droid_lkm_userns_map_read(ubuf, count, ppos, file->private_data, 0);
 }
 
 static ssize_t droid_lkm_userns_gid_map_read(struct file *file, char __user *ubuf,
 					     size_t count, loff_t *ppos)
 {
-	return droid_lkm_userns_map_read(ubuf, count, ppos, file->private_data, false);
+	return droid_lkm_userns_map_read(ubuf, count, ppos, file->private_data, 1);
+}
+
+static ssize_t droid_lkm_userns_projid_map_read(struct file *file,
+						char __user *ubuf,
+						size_t count, loff_t *ppos)
+{
+	return droid_lkm_userns_map_read(ubuf, count, ppos, file->private_data, 2);
 }
 
 static ssize_t droid_lkm_userns_setgroups_read(struct file *file, char __user *ubuf,
@@ -563,10 +590,20 @@ static const struct file_operations droid_lkm_userns_setgroups_fops = {
 	.owner		= THIS_MODULE,
 };
 
+static const struct file_operations droid_lkm_userns_projid_map_fops = {
+	.open		= droid_lkm_userns_proc_open,
+	.release	= droid_lkm_userns_proc_release,
+	.read		= droid_lkm_userns_projid_map_read,
+	.write		= droid_lkm_userns_projid_map_write,
+	.llseek		= droid_lkm_misc_proc_llseek,
+	.owner		= THIS_MODULE,
+};
+
 static const struct droid_lkm_userns_proc_file droid_lkm_userns_proc_files[] = {
 	{ "uid_map",	7,	&droid_lkm_userns_uid_map_fops },
 	{ "gid_map",	7,	&droid_lkm_userns_gid_map_fops },
 	{ "setgroups",	9,	&droid_lkm_userns_setgroups_fops },
+	{ "projid_map",	10,	&droid_lkm_userns_projid_map_fops },
 };
 
 /*
@@ -872,7 +909,7 @@ int droid_lkm_userns_proc_init(void)
 			    ds_hook_route_name(droid_lkm_userns_proc_tgid_hook.route),
 			    ds_hook_route_name(droid_lkm_userns_proc_tid_hook.route));
 	droid_lkm_misc_report("userns id map files", "ready",
-			      "uid_map gid_map setgroups under /proc/<pid>");
+			      "uid_map gid_map setgroups projid_map under /proc/<pid>");
 
 	return 0;
 }

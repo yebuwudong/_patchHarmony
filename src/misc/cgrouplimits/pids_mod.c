@@ -41,6 +41,7 @@
 #include <linux/version.h>
 #include <linux/smp.h>
 #include <linux/spinlock.h>
+#include <linux/percpu-refcount.h>
 
 #include "hk.h"
 #include "hk_inline.h"
@@ -77,10 +78,13 @@ static DEFINE_XARRAY(pids_xa);
  */
 static DEFINE_MUTEX(pids_lock);
 
-static void pids_cgroup_get(struct cgroup *cgrp)
+static bool pids_cgroup_tryget(struct cgroup *cgrp)
 {
-	if (!(READ_ONCE(cgrp->self.flags) & CSS_NO_REF))
-		percpu_ref_get(&cgrp->self.refcnt);
+	if (!cgrp)
+		return false;
+	if (READ_ONCE(cgrp->self.flags) & CSS_NO_REF)
+		return true;
+	return percpu_ref_tryget_live(&cgrp->self.refcnt);
 }
 
 static void pids_cgroup_put(struct cgroup *cgrp)
@@ -779,10 +783,12 @@ static void pids_start_reaper(void)
 static u64 pids_max_read_u64(struct cgroup_subsys_state *css,
 			     struct cftype *cft)
 {
-	struct cgroup *cgrp = css->cgroup;
+	struct cgroup *cgrp = css ? css->cgroup : NULL;
 	struct pids_priv *p;
 	u64 v = 0;
 
+	if (!cgrp)
+		return 0;
 	rcu_read_lock();
 	p = pids_find(cgrp);
 	if (p)
@@ -835,7 +841,11 @@ static ssize_t pids_max_write(struct kernfs_open_file *of, char *buf,
 		atomic_set(&p->dead, 0);
 		/* 抓住 cgroup：条目存活期间地址不会被复用，避免新容器
 		 * 继承上个容器的限制 */
-		pids_cgroup_get(cgrp);
+		if (!pids_cgroup_tryget(cgrp)) {
+			kfree(p);
+			mutex_unlock(&pids_lock);
+			return -ENODEV;
+		}
 		{
 			struct pids_priv *old =
 				xa_store(&pids_xa, (unsigned long)cgrp, p,

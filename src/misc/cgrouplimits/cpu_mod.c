@@ -45,6 +45,7 @@
 #include <linux/workqueue.h>
 #include <linux/jiffies.h>
 #include <linux/sysctl.h>
+#include <linux/percpu-refcount.h>
 #include <linux/namei.h>
 #include <linux/fs.h>
 #include <linux/file.h>
@@ -100,11 +101,20 @@ static DEFINE_XARRAY(cpu_xa);
  */
 static DEFINE_MUTEX(cpu_lock);
 
-/* 等价于内核 cgroup_get()：cgroup_get() 是 static inline，模块里拿不到符号 */
-static void ctl_cgroup_get(struct cgroup *cgrp)
+/*
+ * 等价于 cgroup_tryget()/cgroup_get_live()：只对仍在线、refcount 未被
+ * kill 的 cgroup 取引用。绝不能对正在销毁的后代用普通 percpu_ref_get()：
+ * 那会把已经走过零的 base css 引用重新拉起来，随后 put 时再次触发
+ * css_release，把同一个 destroy_work 二次排队并破坏 cgroup_destroy
+ * 工作队列（实测 process_one_work 空指针 panic）。
+ */
+static bool ctl_cgroup_tryget(struct cgroup *cgrp)
 {
-	if (!(READ_ONCE(cgrp->self.flags) & CSS_NO_REF))
-		percpu_ref_get(&cgrp->self.refcnt);
+	if (!cgrp)
+		return false;
+	if (READ_ONCE(cgrp->self.flags) & CSS_NO_REF)
+		return true;
+	return percpu_ref_tryget_live(&cgrp->self.refcnt);
 }
 
 static void ctl_cgroup_put(struct cgroup *cgrp)
@@ -115,6 +125,7 @@ static void ctl_cgroup_put(struct cgroup *cgrp)
 
 /* 调用前索引已被摘除；必须在可睡眠上下文调用（synchronize_rcu 会睡） */
 static void __nocfi cpu_sig_cgroup(struct cgroup *cgrp, int sig);
+static bool ctl_cgrp_alive(struct cgroup *cgrp);
 
 static void cpu_free_entry(unsigned long idx, struct cpu_priv *p)
 {
@@ -126,7 +137,8 @@ static void cpu_free_entry(unsigned long idx, struct cpu_priv *p)
 	 */
 	if (atomic64_read(&p->frozen)) {
 		atomic64_set(&p->frozen, 0);
-		cpu_sig_cgroup(cgrp, SIGCONT);
+		if (ctl_cgrp_alive(cgrp))
+			cpu_sig_cgroup(cgrp, SIGCONT);
 	}
 	ctl_cgroup_put(cgrp);
 	synchronize_rcu();
@@ -148,11 +160,13 @@ static u64 cpu_max_read_u64(struct cgroup_subsys_state *css,
 	struct cpu_priv *p;
 	u64 v = 0;
 
-	rcu_read_lock();
-	p = cpu_find(cgrp);
-	if (p)
-		v = (u64)atomic64_read(&p->quota_us);
-	rcu_read_unlock();
+	if (cgrp) {
+		rcu_read_lock();
+		p = cpu_find(cgrp);
+		if (p)
+			v = (u64)atomic64_read(&p->quota_us);
+		rcu_read_unlock();
+	}
 	return v;
 }
 
@@ -216,11 +230,15 @@ static ssize_t cpu_max_write(struct kernfs_open_file *of, char *buf,
 		atomic64_set(&p->frozen, 0);
 		atomic_set(&p->dead, 0);
 		/*
-		 * 先抓住 cgroup：条目存活期间它就不会被释放，tick 里拿到的
+		 * 先 live 抓住 cgroup：条目存活期间它就不会被释放，tick 里拿到的
 		 * struct cgroup * 因此永远有效。写 cftype 时调用方持有该
-		 * cgroup 的活动引用，此刻取引用是安全的。
+		 * cgroup 的活动引用；若它已离线则拒绝建条目。
 		 */
-		ctl_cgroup_get(cgrp);
+		if (!ctl_cgroup_tryget(cgrp)) {
+			kfree(p);
+			mutex_unlock(&cpu_lock);
+			return -ENODEV;
+		}
 		{
 			struct cpu_priv *old =
 				xa_store(&cpu_xa, (unsigned long)cgrp, p,
@@ -260,13 +278,15 @@ static int cpu_max_show(struct seq_file *sf, void *v)
 	struct cpu_priv *p;
 	u64 quota = 0, period = 100000;
 
-	rcu_read_lock();
-	p = cpu_find(css->cgroup);
-	if (p) {
-		quota = atomic64_read(&p->quota_us);
-		period = atomic64_read(&p->period_us);
+	if (css && css->cgroup) {
+		rcu_read_lock();
+		p = cpu_find(css->cgroup);
+		if (p) {
+			quota = atomic64_read(&p->quota_us);
+			period = atomic64_read(&p->period_us);
+		}
+		rcu_read_unlock();
 	}
-	rcu_read_unlock();
 
 	if (quota == S64_MAX)
 		seq_puts(sf, "max\n");
@@ -385,6 +405,8 @@ static bool ctl_cgrp_alive(struct cgroup *cgrp)
 	unsigned long kn = 0;
 
 	if (!cgrp)
+		return false;
+	if (!(READ_ONCE(cgrp->self.flags) & CSS_ONLINE))
 		return false;
 	/* cgrp->kn 是第一个指针字段之后的常用字段，用 nofault 读避免
 	 * 触碰已释放内存时再次崩在这里 */
@@ -560,9 +582,9 @@ static u64 __nocfi cpu_read_usage(struct cgroup *cgrp)
 					if (nkids >= 64)
 						break;
 					child = cc->cgroup;
-					/* 出 RCU 读区后还要解引用，先抓住引用 */
-					ctl_cgroup_get(child);
-					kids[nkids++] = child;
+					/* 出 RCU 读区后还要解引用，只接受仍在线者 */
+					if (ctl_cgroup_tryget(child))
+						kids[nkids++] = child;
 				}
 				rcu_read_unlock();
 			}
