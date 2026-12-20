@@ -84,16 +84,7 @@ static bool pids_cgroup_tryget(struct cgroup *cgrp)
 		return false;
 	if (READ_ONCE(cgrp->self.flags) & CSS_NO_REF)
 		return true;
-	/*
-	 * cgroup_rmdir and the cftype write path are serialized by the cgroup
-	 * hierarchy lock.  A live cgroup cannot be freed between this lookup and
-	 * the reference acquisition.  Use the same acquisition semantics as the
-	 * 5.15 kernel cgroup_get() path.  percpu_ref_tryget_live() can reject a
-	 * just-created container during the teardown window and make pids.max
-	 * writes fail with -ENODEV, which causes container runtimes to stop.
-	 */
-	percpu_ref_get(&cgrp->self.refcnt);
-	return true;
+	return percpu_ref_tryget_live(&cgrp->self.refcnt);
 }
 
 static void pids_cgroup_put(struct cgroup *cgrp)
