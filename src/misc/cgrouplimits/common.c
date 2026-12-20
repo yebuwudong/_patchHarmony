@@ -10,6 +10,7 @@
 #include <linux/cgroup.h>
 #include <linux/kernfs.h>
 #include <linux/uaccess.h>
+#include <linux/slab.h>
 #include "hk.h"
 #include <linux/errno.h>
 #include <asm/rwonce.h>
@@ -224,9 +225,29 @@ static int (*ctl_extra_populate_orig)(struct cgroup_subsys_state *css);
 
 void ctl_extra_cfts_add(struct cftype *cfts)
 {
+	struct cftype *copy;
+	int i, n = 0;
+
 	if (!cfts || ctl_extra_nr >= CTL_EXTRA_CFTS_MAX)
 		return;
-	ctl_extra_cfts[ctl_extra_nr++] = cfts;
+	while (cfts[n].name[0])
+		n++;
+	if (!n)
+		return;
+	/*
+	 * Base files must carry cft->ss == NULL.  of_css() otherwise looks up
+	 * cgrp->subsys[cft->ss->id], which is NULL on a hybrid cgroup2 where
+	 * that controller is bound to v1; read_u64() would dereference NULL.
+	 */
+	copy = kzalloc((n + 1) * sizeof(*copy), GFP_KERNEL);
+	if (!copy)
+		return;
+	memcpy(copy, cfts, (n + 1) * sizeof(*copy));
+	for (i = 0; i < n; i++) {
+		copy[i].ss = NULL;
+		INIT_LIST_HEAD(&copy[i].node);
+	}
+	ctl_extra_cfts[ctl_extra_nr++] = copy;
 }
 
 DROID_LKM_ENTRY __nocfi noinline int

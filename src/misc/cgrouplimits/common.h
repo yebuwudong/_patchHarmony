@@ -160,7 +160,8 @@ int __nocfi ctl_layout_probe(struct ctl_layout *out,
  * Hybrid cgroup setups (5.15 Android: memory/cpu/cpuset/blkio on v1, an
  * empty cgroup2 root) have no default-hierarchy controller on which dfl
  * cftypes can show up.  Keep the emulated pids/cpu files visible there by
- * adding them to every default-hierarchy cgroup directory as base files.
+ * adding them to every default-hierarchy cgroup directory as base files
+ * (with cftype->ss cleared so of_css() yields the cgroup's base css).
  */
 void ctl_extra_cfts_add(struct cftype *cfts);
 int ctl_extra_init(void);
