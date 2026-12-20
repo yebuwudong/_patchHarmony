@@ -298,6 +298,6 @@ void ctl_extra_exit(void)
 {
 	if (ctl_extra_populate_hook.live &&
 	    !ds_hook_remove(&ctl_extra_populate_hook))
-		ds_hook_warn("css_populate_dir hook remove failed\n");
+		pr_warn("[cgrouplimits] css_populate_dir hook remove failed\n");
 	ctl_extra_only = false;
 }
