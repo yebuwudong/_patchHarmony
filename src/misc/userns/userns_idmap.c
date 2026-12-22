@@ -185,8 +185,8 @@ static int droid_lkm_userns_may_mount(const struct cred *cred)
 	return 0;
 }
 
-static int droid_lkm_userns_mount_idmap(struct pt_regs *regs,
-					const struct mount_attr *attr)
+static __nocfi noinline int droid_lkm_userns_mount_idmap(struct pt_regs *regs,
+						     const struct mount_attr *attr)
 {
 	const struct cred *cred;
 	struct file *userns_file = NULL;
