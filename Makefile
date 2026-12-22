@@ -67,11 +67,13 @@ DLM_OBJS := src/misc/misc_main.o \
 	src/misc/userns/userns_cred.o \
 	src/misc/userns/userns_nsops.o \
 	src/misc/userns/userns_owner.o \
+	src/misc/userns/userns_idmap.o \
 	src/misc/userns/userns_proc.o \
 	src/misc/userns/userns_selftest.o \
 	src/misc/userns/userns_captrace.o \
 	src/misc/userns/userns_lsm.o \
 	src/misc/userns/userns_hooks.o \
+	src/misc/ntsync/ntsync.o \
 	$(DLM_EXTRA_OBJS)
 droid_lkm_misc-y := $(DLM_OBJS) $(DEPS_OBJS_ALL)
 

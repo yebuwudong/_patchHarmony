@@ -23,6 +23,20 @@ log() {
     printf '%s %s\n' "$(date '+%m-%d %H:%M:%S')" "$*" >> "$LOG"
 }
 
+prepare_ntsync() {
+    local i
+
+    for i in $(seq 1 20); do
+        if [ -e /dev/ntsync ]; then
+            chmod 0666 /dev/ntsync 2>/dev/null
+            chcon u:object_r:ntsync_device:s0 /dev/ntsync 2>/dev/null
+            log "[ntsync] $(ls -lZ /dev/ntsync 2>/dev/null)"
+            return 0
+        fi
+        sleep 0.2 2>/dev/null || sleep 1
+    done
+}
+
 detect_modules() {
     local mods=""
     local f name
@@ -243,6 +257,7 @@ cmd_boot() {
     sync
 
     if [ "$rc" -eq 0 ]; then
+        prepare_ntsync
         log "[boot] loaded $(conf_get modules "$cfg")"
     else
         log "[boot] install failed rc=$rc"
@@ -276,6 +291,9 @@ cmd_manual() {
     }
 
     install_with_conf "$cfg" manual
+    rc=$?
+    [ "$rc" -eq 0 ] && prepare_ntsync
+    return "$rc"
 }
 
 case "${1:-boot}" in

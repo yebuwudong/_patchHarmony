@@ -351,6 +351,10 @@ int droid_lkm_userns_init(void)
 		return ret;
 	}
 
+	ret = droid_lkm_userns_idmap_init();
+	if (ret)
+		droid_lkm_misc_warn("userns idmap unavailable: %d\n", ret);
+
 	/*
 	 * the residency is already taken by now, at nsops_init, where the main module starts
 	 * handing out this module's proc_ns_operations. report it rather than take it here:
@@ -405,6 +409,7 @@ void droid_lkm_userns_exit(void)
 
 	droid_lkm_userns_proc_exit();
 	droid_lkm_userns_captrace_exit();
+	droid_lkm_userns_idmap_exit();
 	droid_lkm_userns_hooks_exit();
 	droid_lkm_userns_owner_exit();
 	droid_lkm_userns_nsops_exit();

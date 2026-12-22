@@ -58,6 +58,9 @@ void droid_lkm_userns_exit(void);
 int droid_lkm_userns_hooks_init(void);
 void droid_lkm_userns_hooks_exit(void);
 
+int droid_lkm_userns_idmap_init(void);
+void droid_lkm_userns_idmap_exit(void);
+
 /* BTF-driven LSM cred_{prepare,free,transfer} hooks (preferred over text/kprobe) */
 int droid_lkm_userns_lsm_init(void);
 bool droid_lkm_userns_lsm_active(void);

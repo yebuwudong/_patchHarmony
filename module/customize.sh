@@ -27,7 +27,7 @@ detect_kmi() {
 }
 
 unpack_static() {
-    unzip -o "$ZIPFILE" module.prop config.conf service.sh uninstall.sh \
+    unzip -o "$ZIPFILE" module.prop config.conf service.sh uninstall.sh sepolicy.rule \
         -d "$MODPATH" >&2 || abort "! unpack failed"
     if unzip -l "$ZIPFILE" 'webroot/*' >/dev/null 2>&1; then
         unzip -o "$ZIPFILE" 'webroot/*' -d "$MODPATH" >&2 || abort "! unpack webroot failed"

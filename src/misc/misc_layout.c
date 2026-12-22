@@ -9,6 +9,8 @@
 #include <linux/nsproxy.h>
 #include <linux/fs_struct.h>
 #include <linux/cred.h>
+#include <linux/mount.h>
+#include <linux/version.h>
 
 #include "misc.h"
 #include "misc_layout.h"
@@ -29,6 +31,7 @@ enum {
 	DROID_LKM_MISC_F_FS_USERS,
 	DROID_LKM_MISC_F_MNTNS_NS,
 	DROID_LKM_MISC_F_MNTNS_USER_NS,
+	DROID_LKM_MISC_F_MNTNS_SEQ,
 	DROID_LKM_MISC_F_UTSNS_NS,
 	DROID_LKM_MISC_F_UTSNS_USER_NS,
 	DROID_LKM_MISC_F_NETNS_USER_NS,
@@ -36,6 +39,11 @@ enum {
 	DROID_LKM_MISC_F_CGROUPNS_USER_NS,
 	DROID_LKM_MISC_F_TIMENS_NS,
 	DROID_LKM_MISC_F_TIMENS_USER_NS,
+	DROID_LKM_MISC_F_VFSMOUNT_MNT_ROOT,
+	DROID_LKM_MISC_F_VFSMOUNT_MNT_SB,
+	DROID_LKM_MISC_F_VFSMOUNT_MNT_USER_NS,
+	DROID_LKM_MISC_F_MOUNT_MNT,
+	DROID_LKM_MISC_F_MOUNT_MNT_NS,
 	DROID_LKM_MISC_F_COUNT
 };
 
@@ -72,6 +80,10 @@ static struct ds_compat_field droid_lkm_misc_fields[DROID_LKM_MISC_F_COUNT] = {
 	[DROID_LKM_MISC_F_MNTNS_USER_NS] = {
 		.type = "mnt_namespace", .member = "user_ns",
 	},
+	[DROID_LKM_MISC_F_MNTNS_SEQ] = {
+		.type = "mnt_namespace", .member = "seq",
+		.build_size = sizeof(u64),
+	},
 	[DROID_LKM_MISC_F_UTSNS_NS] = {
 		.type = "uts_namespace", .member = "ns",
 	},
@@ -92,6 +104,34 @@ static struct ds_compat_field droid_lkm_misc_fields[DROID_LKM_MISC_F_COUNT] = {
 	},
 	[DROID_LKM_MISC_F_TIMENS_USER_NS] = {
 		.type = "time_namespace", .member = "user_ns",
+	},
+	[DROID_LKM_MISC_F_VFSMOUNT_MNT_ROOT] = {
+		.type = "vfsmount", .member = "mnt_root",
+		.build = offsetof(struct vfsmount, mnt_root),
+		.build_size = sizeof(void *),
+	},
+	[DROID_LKM_MISC_F_VFSMOUNT_MNT_SB] = {
+		.type = "vfsmount", .member = "mnt_sb",
+		.build = offsetof(struct vfsmount, mnt_sb),
+		.build_size = sizeof(void *),
+	},
+	[DROID_LKM_MISC_F_VFSMOUNT_MNT_USER_NS] = {
+		.type = "vfsmount",
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 3, 0)
+		.member = "mnt_idmap",
+		.build = offsetof(struct vfsmount, mnt_idmap),
+#else
+		.member = "mnt_userns",
+		.build = offsetof(struct vfsmount, mnt_userns),
+#endif
+		.build_size = sizeof(void *),
+	},
+	[DROID_LKM_MISC_F_MOUNT_MNT] = {
+		.type = "mount", .member = "mnt",
+	},
+	[DROID_LKM_MISC_F_MOUNT_MNT_NS] = {
+		.type = "mount", .member = "mnt_ns",
+		.build_size = sizeof(void *),
 	},
 };
 
@@ -127,6 +167,7 @@ u32 droid_lkm_misc_task_atomic_flags_off;
 u32 droid_lkm_misc_fs_users_off;
 u32 droid_lkm_misc_mntns_ns_off;
 u32 droid_lkm_misc_mntns_user_ns_off;
+u32 droid_lkm_misc_mntns_seq_off;
 u32 droid_lkm_misc_utsns_ns_off;
 u32 droid_lkm_misc_utsns_user_ns_off;
 u32 droid_lkm_misc_netns_user_ns_off;
@@ -139,6 +180,14 @@ bool droid_lkm_misc_task_atomic_flags_ok;
 bool droid_lkm_misc_fs_users_ok;
 bool droid_lkm_misc_mntns_ns_ok;
 bool droid_lkm_misc_mntns_user_ns_ok;
+bool droid_lkm_misc_mntns_seq_ok;
+u32 droid_lkm_misc_vfsmount_mnt_root_off;
+u32 droid_lkm_misc_vfsmount_mnt_sb_off;
+u32 droid_lkm_misc_vfsmount_mnt_userns_off;
+u32 droid_lkm_misc_mount_mnt_off;
+u32 droid_lkm_misc_mount_mnt_ns_off;
+bool droid_lkm_misc_vfsmount_ok;
+bool droid_lkm_misc_mount_ok;
 bool droid_lkm_misc_utsns_user_ns_ok;
 bool droid_lkm_misc_netns_user_ns_ok;
 bool droid_lkm_misc_cgroupns_user_ns_ok;
@@ -216,6 +265,36 @@ void droid_lkm_misc_layout_init(void)
 		droid_lkm_misc_fields[DROID_LKM_MISC_F_MNTNS_USER_NS].state);
 	droid_lkm_misc_mntns_user_ns_off = droid_lkm_misc_mntns_user_ns_ok ?
 		droid_lkm_misc_fields[DROID_LKM_MISC_F_MNTNS_USER_NS].live : 0;
+
+	droid_lkm_misc_mntns_seq_ok = ds_compat_layout_verified(
+		droid_lkm_misc_fields[DROID_LKM_MISC_F_MNTNS_SEQ].state);
+	droid_lkm_misc_mntns_seq_off = droid_lkm_misc_mntns_seq_ok ?
+		droid_lkm_misc_fields[DROID_LKM_MISC_F_MNTNS_SEQ].live : 0;
+
+	droid_lkm_misc_vfsmount_ok =
+		ds_compat_layout_verified(droid_lkm_misc_fields[
+			DROID_LKM_MISC_F_VFSMOUNT_MNT_ROOT].state) &&
+		ds_compat_layout_verified(droid_lkm_misc_fields[
+			DROID_LKM_MISC_F_VFSMOUNT_MNT_SB].state) &&
+		ds_compat_layout_verified(droid_lkm_misc_fields[
+			DROID_LKM_MISC_F_VFSMOUNT_MNT_USER_NS].state);
+	droid_lkm_misc_vfsmount_mnt_root_off = droid_lkm_misc_vfsmount_ok ?
+		droid_lkm_misc_fields[DROID_LKM_MISC_F_VFSMOUNT_MNT_ROOT].live : 0;
+	droid_lkm_misc_vfsmount_mnt_sb_off = droid_lkm_misc_vfsmount_ok ?
+		droid_lkm_misc_fields[DROID_LKM_MISC_F_VFSMOUNT_MNT_SB].live : 0;
+	droid_lkm_misc_vfsmount_mnt_userns_off = droid_lkm_misc_vfsmount_ok ?
+		droid_lkm_misc_fields[DROID_LKM_MISC_F_VFSMOUNT_MNT_USER_NS].live : 0;
+
+	droid_lkm_misc_mount_ok =
+		ds_compat_layout_verified(droid_lkm_misc_fields[
+			DROID_LKM_MISC_F_MOUNT_MNT].state) &&
+		ds_compat_layout_verified(droid_lkm_misc_fields[
+			DROID_LKM_MISC_F_MOUNT_MNT_NS].state) &&
+		droid_lkm_misc_mntns_seq_ok;
+	droid_lkm_misc_mount_mnt_off = droid_lkm_misc_mount_ok ?
+		droid_lkm_misc_fields[DROID_LKM_MISC_F_MOUNT_MNT].live : 0;
+	droid_lkm_misc_mount_mnt_ns_off = droid_lkm_misc_mount_ok ?
+		droid_lkm_misc_fields[DROID_LKM_MISC_F_MOUNT_MNT_NS].live : 0;
 
 	droid_lkm_misc_utsns_user_ns_ok =
 		ds_compat_layout_verified(droid_lkm_misc_fields[DROID_LKM_MISC_F_UTSNS_NS].state) &&

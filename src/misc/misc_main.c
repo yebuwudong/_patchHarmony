@@ -15,6 +15,7 @@
 #include "misc_proc.h"
 #include "xt_reg.h"
 #include "devtmpfs/devtmpfs.h"
+#include "ntsync/ntsync.h"
 #include "userns/userns.h"
 #ifdef DROID_MISC_DS
 #include "cgrouplimits/common.h"
@@ -50,6 +51,7 @@ static const struct hk_env droid_lkm_misc_hk_env = {
 static bool droid_lkm_misc_xt_enable = true;
 static bool droid_lkm_misc_userns_enable = true;
 static bool droid_lkm_misc_devtmpfs_enable = true;
+static bool droid_lkm_misc_ntsync_enable = true;
 #ifdef DROID_MISC_DS
 static bool droid_lkm_misc_pids_enable = true;
 static bool droid_lkm_misc_cpu_enable = true;
@@ -69,6 +71,9 @@ MODULE_PARM_DESC(userns, "offer the /proc/<pid>/ns/user entry and the fake user 
 
 module_param_named(devtmpfs, droid_lkm_misc_devtmpfs_enable, bool, 0444);
 MODULE_PARM_DESC(devtmpfs, "offer the devtmpfs filesystem the kernel was built without");
+
+module_param_named(ntsync, droid_lkm_misc_ntsync_enable, bool, 0444);
+MODULE_PARM_DESC(ntsync, "register /dev/ntsync for NT synchronization primitives");
 
 #ifdef DROID_MISC_DS
 module_param_named(pids, droid_lkm_misc_pids_enable, bool, 0444);
@@ -91,6 +96,7 @@ module_param_named(captrace, droid_lkm_userns_captrace_on, bool, 0444);
 MODULE_PARM_DESC(captrace, "log every capability decision refused for a container task");
 
 static bool droid_lkm_misc_userns_up;
+static bool droid_lkm_misc_ntsync_up;
 static bool droid_lkm_misc_hk_up;
 #ifdef DROID_MISC_DS
 static bool droid_lkm_misc_pids_up;
@@ -186,6 +192,26 @@ static int __init droid_lkm_misc_init(void)
 		}
 	} else {
 		droid_lkm_misc_report("userns", "off", "userns=0");
+	}
+
+	if (droid_lkm_misc_ntsync_enable) {
+		ret = droid_lkm_ntsync_init();
+		if (ret) {
+			if (ret == -EEXIST) {
+				droid_lkm_misc_report("ntsync", "kernel",
+						      "CONFIG_NTSYNC=y");
+			} else {
+				droid_lkm_misc_warn("ntsync unavailable: %d\n", ret);
+				droid_lkm_misc_report("ntsync", "unsupported",
+						      "init failed");
+			}
+		} else {
+			droid_lkm_misc_ntsync_up = true;
+			droid_lkm_misc_report("ntsync", "ready",
+					      "/dev/ntsync registered");
+		}
+	} else {
+		droid_lkm_misc_report("ntsync", "off", "ntsync=0");
 	}
 
 #ifdef DROID_MISC_DS
@@ -286,6 +312,10 @@ err_proc:
 
 static void __exit droid_lkm_misc_exit(void)
 {
+	if (droid_lkm_misc_ntsync_up) {
+		droid_lkm_ntsync_exit();
+		droid_lkm_misc_ntsync_up = false;
+	}
 #ifdef DROID_MISC_DS
 	ctl_extra_exit();
 	if (droid_lkm_misc_uart_guard_up) {

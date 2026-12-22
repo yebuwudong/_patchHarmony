@@ -607,6 +607,7 @@ DROID_LKM_ENTRY __nocfi noinline bool droid_lkm_userns_inodecap_wrap(DROID_LKM_I
 						     int cap)
 {
 	struct droid_lkm_userns *u;
+	const struct cred *cred;
 	typeof(droid_lkm_userns_inodecap_orig) orig = DROID_LKM_USERNS_ORIG(inodecap);
 	bool ok;
 
@@ -620,22 +621,75 @@ DROID_LKM_ENTRY __nocfi noinline bool droid_lkm_userns_inodecap_wrap(DROID_LKM_I
 	if (ok)
 		return true;
 
+	cred = droid_lkm_misc_task_cred(current);
+	if (!cred)
+		return false;
+
+	u = droid_lkm_userns_of(current);
+	if (!u)
+		return false;
+
+	if (droid_lkm_userns_capable(cred, cred->user_ns, cap, CAP_OPT_NONE))
+		return false;
+
 	/* an idmapped mount is a different rule set, it arrives with the lens */
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 3, 0)
 	if (!droid_lkm_misc_ks.nop_mnt_idmap ||
 	    (const void *)idmap != (const void *)droid_lkm_misc_ks.nop_mnt_idmap)
 		return false;
 #elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0)
-	if (mnt_userns && mnt_userns != &init_user_ns)
-		return false;
+	{
+		struct user_namespace *fs_userns = inode->i_sb->s_user_ns;
+		struct droid_lkm_userns *mnt_u = droid_lkm_userns_from_ns(mnt_userns);
+		struct droid_lkm_userns *fs_u = droid_lkm_userns_from_ns(fs_userns);
+		u32 uid, gid;
+		u32 id;
+
+		if (!mnt_userns || mnt_userns == droid_lkm_userns_init_uns ||
+		    mnt_userns == fs_userns) {
+			uid = __kuid_val(inode->i_uid);
+			gid = __kgid_val(inode->i_gid);
+		} else {
+			if (!fs_userns || fs_userns == droid_lkm_userns_init_uns) {
+				uid = __kuid_val(inode->i_uid);
+				gid = __kgid_val(inode->i_gid);
+			} else if (fs_u) {
+				uid = droid_lkm_userns_map_up(fs_u,
+						__kuid_val(inode->i_uid), true);
+				gid = droid_lkm_userns_map_up(fs_u,
+						__kgid_val(inode->i_gid), false);
+				if (uid == DROID_LKM_USERNS_ID_UNMAPPED ||
+				    gid == DROID_LKM_USERNS_ID_UNMAPPED)
+					return false;
+			} else {
+				return false;
+			}
+			if (mnt_userns == droid_lkm_userns_init_uns) {
+				/* identity */
+			} else if (mnt_u) {
+				id = droid_lkm_userns_map_down(mnt_u, uid, true);
+				if (id == DROID_LKM_USERNS_ID_UNMAPPED)
+					return false;
+				uid = id;
+				id = droid_lkm_userns_map_down(mnt_u, gid, false);
+				if (id == DROID_LKM_USERNS_ID_UNMAPPED)
+					return false;
+				gid = id;
+			} else {
+				return false;
+			}
+		}
+
+		if (cred->user_ns == droid_lkm_userns_init_uns)
+			return uid != (u32)-1 && gid != (u32)-1;
+		if (!u)
+			return false;
+		return droid_lkm_userns_map_up(u, uid, true) !=
+			       DROID_LKM_USERNS_ID_UNMAPPED &&
+		       droid_lkm_userns_map_up(u, gid, false) !=
+			       DROID_LKM_USERNS_ID_UNMAPPED;
+	}
 #endif
-
-	u = droid_lkm_userns_of(current);
-	if (!u)
-		return false;
-
-	if (!cap_raised(droid_lkm_misc_task_cred(current)->cap_effective, cap))
-		return false;
 
 	return droid_lkm_userns_has_mapping(u, __kuid_val(inode->i_uid), true) &&
 	       droid_lkm_userns_has_mapping(u, __kgid_val(inode->i_gid), false);
