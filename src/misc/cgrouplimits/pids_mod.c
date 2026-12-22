@@ -800,21 +800,30 @@ static void pids_start_reaper(void)
 
 /* ------------------------------------------------------- B1 文件层 --- */
 
-static u64 pids_max_read_u64(struct cgroup_subsys_state *css,
-			     struct cftype *cft)
+static int pids_max_show(struct seq_file *sf, void *v)
 {
+	struct cgroup_subsys_state *css = seq_css(sf);
 	struct cgroup *cgrp = css ? css->cgroup : NULL;
 	struct pids_priv *p;
-	u64 v = 0;
+	s64 limit = 0;
 
-	if (!cgrp)
-		return 0;
-	rcu_read_lock();
-	p = pids_find(cgrp);
-	if (p)
-		v = (u64)atomic64_read(&p->limit);
-	rcu_read_unlock();
-	return v;
+	if (cgrp) {
+		rcu_read_lock();
+		p = pids_find(cgrp);
+		if (p)
+			limit = atomic64_read(&p->limit);
+		rcu_read_unlock();
+	}
+
+	/* Match the upstream cgroup pids controller: an unset (0) or unlimited
+	 * (PIDS_MAX) cap reads back as "max", never as 0.  systemd parses this
+	 * file and asserts its value is > 0; returning 0 aborts PID 1 and the
+	 * container exits instead of booting. */
+	if (limit <= 0 || limit == S64_MAX)
+		seq_puts(sf, "max\n");
+	else
+		seq_printf(sf, "%lld\n", (long long)limit);
+	return 0;
 }
 
 static ssize_t pids_max_write(struct kernfs_open_file *of, char *buf,
@@ -923,7 +932,7 @@ static struct cftype pids_max_files[] = {
 	{
 		.name = "pids.max",
 		.flags = CFTYPE_NO_PREFIX | CFTYPE_NOT_ON_ROOT,
-		.read_u64 = pids_max_read_u64,
+		.seq_show = pids_max_show,
 		.write = pids_max_write,
 	},
 	{

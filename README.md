@@ -45,37 +45,36 @@ It also provides the **ntsync** driver (`/dev/ntsync`) for NT synchronization
 primitives when the kernel lacks `CONFIG_NTSYNC`, with SELinux labeling handled
 by the module.
 
-## Required Droidspaces Setting: Limit PIDs
+## Limit PIDs (Resource Limits → Limit PIDs)
 
-Before starting a container with the 5.15 standalone module, open the container
-edit page in Droidspaces, go to **Resource Limits**, and enable **Limit PIDs**.
-The switch must stay enabled; otherwise container startup may fail: the module
-emulates the pids controller and exposes `pids.max`, and Droidspaces only writes
-`pids_limit` / enables that cgroup configuration when the option is on.
+**Resource Limits → Limit PIDs** in the Droidspaces container editor is optional;
+it is not required to start a container. Module 2.1.5 and earlier had a bug:
+the emulated `pids.max` read back as `0` when no limit was configured, which
+made systemd abort with `Assertion 't > 0' failed at
+src/basic/limits-util.c` and the container exit. **Fixed in 2.1.6**: an unset /
+unlimited cap now reads back as `max`, matching the upstream cgroup pids
+controller.
 
 ![Droidspaces Limit PIDs setting](docs/images/droidspaces-pids-limit.png)
 
-**What does this limit mean?** It is the cgroup v2 `pids.max` cap: the maximum
-number of tasks (processes **and** threads) that may exist at the same time
-inside the container's cgroup. Every thread counts as one task. Once the cap is
-reached, new `fork()` / `clone()` / thread creation calls fail with `EAGAIN`;
-running tasks are unaffected. It limits the concurrent count, not the total
-number ever created, and it is not a CPU or memory quota.
+**What does it mean?** It is the cgroup v2 `pids.max` cap: the maximum number
+of tasks (processes **and** threads) that may exist at the same time inside the
+container's cgroup. Every thread counts as one task. Once the cap is reached,
+new `fork()` / `clone()` / thread creation calls fail with `EAGAIN`; running
+tasks are unaffected. It limits the concurrent count, not the total number ever
+created, and it is not a CPU or memory quota.
 
-**How should the value be chosen?**
-- Keep the switch enabled; Droidspaces **cannot save an empty value**.
-- To get an effectively unlimited setup: enter a positive number far above any
-  task count the kernel can reach, for example `2147483647` (or `4194304` if the
-  input has a digit limit). On this kernel `kernel.pid_max` is 32768,
-  `kernel.threads-max` is 114737, and 64-bit Linux `PID_MAX_LIMIT` is 4194304;
-  such values can never be reached, so the limit is effectively disabled.
-- If you want a real cap: observe the container's actual peak task count (inside
-  the container check `/sys/fs/cgroup/pids.current`; on the host check
-  `pids.current` in the container's cgroup directory), then set the limit to
-  roughly 1.5–2× that peak to leave headroom.
-- Too small a value can make container startup fail or applications fail to
-  create threads; a very large value only weakens fork-bomb protection.
-- The `10240` in the screenshot is only an example, not a fixed requirement.
+**How should it be set?**
+- No limit needed: turn the switch off (containers boot normally on 2.1.6+).
+- To enforce a cap: enable it and enter a value. Observe the actual peak task
+  count in `/sys/fs/cgroup/pids.current` inside the container (processes +
+  threads), then set the limit to about 1.5–2× that peak.
+- The Droidspaces App field accepts at most 7 digits and clamps to `4194304`
+  (64-bit Linux `PID_MAX_LIMIT`); that is far above this kernel's `pid_max` /
+  `threads-max`, so it is effectively unlimited. On 2.1.5 you can temporarily
+  enable the switch and set `4194304` as a workaround.
+- Values below the API minimum of 16 make container startup or thread creation
+  fail.
 
 ## Contributors
 
