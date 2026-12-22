@@ -49,21 +49,29 @@ by the module.
 
 Before starting a container with the 5.15 standalone module, open the container
 edit page in Droidspaces, go to **Resource Limits**, and enable **Limit PIDs**.
-Set it to `10240` (recommended) or leave the value empty while keeping the
-switch enabled. If the switch is off, container startup may fail because the
-module emulates the pids controller and exposes `pids.max`; Droidspaces only
-writes `pids_limit` / enables that cgroup configuration when the option is on.
+The switch must stay enabled; otherwise container startup may fail: the module
+emulates the pids controller and exposes `pids.max`, and Droidspaces only writes
+`pids_limit` / enables that cgroup configuration when the option is on.
 
 ![Droidspaces Limit PIDs setting](docs/images/droidspaces-pids-limit.png)
 
-**What does this limit mean?** It is the cgroup `pids.max` cap: the maximum
+**What does this limit mean?** It is the cgroup v2 `pids.max` cap: the maximum
 number of tasks (processes **and** threads) that may exist at the same time
-inside the container's cgroup. Every thread counts as a task. Once the cap is
-reached, new `fork()` / `clone()` calls fail with `EAGAIN`, preventing fork
-bombs and runaway process growth. Desktop containers with systemd, desktop
-environments and browsers can use many threads, so `10240` or higher is
-recommended; setting it too low may make container startup or applications
-fail.
+inside the container's cgroup. Every thread counts as one task. Once the cap is
+reached, new `fork()` / `clone()` / thread creation calls fail with `EAGAIN`;
+running tasks are unaffected. It limits the concurrent count, not the total
+number ever created, and it is not a CPU or memory quota.
+
+**How should the value be chosen?**
+- If you do not need a cap: keep the switch enabled and leave the field
+  **empty** (the UI means "unlimited").
+- If you need a cap: observe the container's actual peak task count (inside the
+  container check `/sys/fs/cgroup/pids.current`; on the host check
+  `pids.current` in the container's cgroup directory), then set the limit to
+  roughly 1.5–2× that peak to leave headroom.
+- Too small a value can make container startup fail or applications fail to
+  create threads; a very large value only weakens fork-bomb protection.
+- The `10240` in the screenshot is only an example, not a fixed requirement.
 
 ## Contributors
 
