@@ -63,10 +63,14 @@ running tasks are unaffected. It limits the concurrent count, not the total
 number ever created, and it is not a CPU or memory quota.
 
 **How should the value be chosen?**
-- If you do not need a cap: keep the switch enabled and leave the field
-  **empty** (the UI means "unlimited").
-- If you need a cap: observe the container's actual peak task count (inside the
-  container check `/sys/fs/cgroup/pids.current`; on the host check
+- Keep the switch enabled; Droidspaces **cannot save an empty value**.
+- To get an effectively unlimited setup: enter a positive number far above any
+  task count the kernel can reach, for example `2147483647` (or `4194304` if the
+  input has a digit limit). On this kernel `kernel.pid_max` is 32768,
+  `kernel.threads-max` is 114737, and 64-bit Linux `PID_MAX_LIMIT` is 4194304;
+  such values can never be reached, so the limit is effectively disabled.
+- If you want a real cap: observe the container's actual peak task count (inside
+  the container check `/sys/fs/cgroup/pids.current`; on the host check
   `pids.current` in the container's cgroup directory), then set the limit to
   roughly 1.5–2× that peak to leave headroom.
 - Too small a value can make container startup fail or applications fail to
