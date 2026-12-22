@@ -45,6 +45,26 @@ It also provides the **ntsync** driver (`/dev/ntsync`) for NT synchronization
 primitives when the kernel lacks `CONFIG_NTSYNC`, with SELinux labeling handled
 by the module.
 
+## Required Droidspaces Setting: Limit PIDs
+
+Before starting a container with the 5.15 standalone module, open the container
+edit page in Droidspaces, go to **Resource Limits**, and enable **Limit PIDs**.
+Set it to `10240` (recommended) or leave the value empty while keeping the
+switch enabled. If the switch is off, container startup may fail because the
+module emulates the pids controller and exposes `pids.max`; Droidspaces only
+writes `pids_limit` / enables that cgroup configuration when the option is on.
+
+![Droidspaces Limit PIDs setting](docs/images/droidspaces-pids-limit.png)
+
+**What does this limit mean?** It is the cgroup `pids.max` cap: the maximum
+number of tasks (processes **and** threads) that may exist at the same time
+inside the container's cgroup. Every thread counts as a task. Once the cap is
+reached, new `fork()` / `clone()` calls fail with `EAGAIN`, preventing fork
+bombs and runaway process growth. Desktop containers with systemd, desktop
+environments and browsers can use many threads, so `10240` or higher is
+recommended; setting it too low may make container startup or applications
+fail.
+
 ## Contributors
 
 See [CONTRIBUTORS.md](CONTRIBUTORS.md).

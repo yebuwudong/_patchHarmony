@@ -38,6 +38,22 @@ PID 命名空间保留到重启。每次启动全局累计上限为 4096 个，�
 同时内置 **ntsync** 驱动（`/dev/ntsync`），内核未启用 `CONFIG_NTSYNC` 时
 提供 NT 同步原语支持，并由模块自动配置 SELinux 标签。
 
+## 容器启动前必须打开「限制进程数」
+
+在 5.15 独立模块上启动容器前，请先在 Droidspaces 的容器编辑页面进入
+**资源限制**，打开 **限制进程数**（Limit PIDs）开关。建议填写 `10240`；
+留空表示不设数值上限，但开关也应保持开启。若关闭该开关，容器启动可能失败
+（模块通过仿真的 pids 控制器提供 `pids.max`，只有启用该选项时 Droidspaces
+才会写入 `pids_limit` / 启用对应的 cgroup 配置）。
+
+![Droidspaces 限制进程数设置](docs/images/droidspaces-pids-limit.png)
+
+**进程限制是什么意思？** 它对应 cgroup 的 `pids.max`，限制容器 cgroup 内
+**同时存在的任务（进程 + 线程）总数**。每个线程也占用一个 PID，达到上限后
+新的 `fork()`/`clone()` 会失败（`EAGAIN`），可防止 fork 炸弹和进程无限增长。
+包含 systemd、桌面环境、浏览器等组件的容器线程数较多，建议使用 `10240`
+或更高；设置过小会导致容器启动失败或程序异常。
+
 ## 贡献者
 
 见 [CONTRIBUTORS.md](CONTRIBUTORS.md)。
