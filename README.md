@@ -34,6 +34,17 @@ until reboot because the kernel can still hold uncounted references. The
 system-wide limit is 4096 per boot; further creation fails with `ENOSPC`.
 Check `pidns objects` in `/proc/droid_lkm/features` before long runs.
 
+## 5.15 Standalone Module
+
+The `android13-5.15` build is also published as a standalone module for
+Android 13 devices running a 5.15 GKI kernel. On kernels built without
+`CONFIG_USER_NS`, the misc module supplies fake user namespaces, `projid_map`
+and idmapped mounts (`mount_setattr` with `MOUNT_ATTR_IDMAP`), so **Droidspaces
+`check` passes every item (all green)**, including *Owner-mapped bind mounts*.
+It also provides the **ntsync** driver (`/dev/ntsync`) for NT synchronization
+primitives when the kernel lacks `CONFIG_NTSYNC`, with SELinux labeling handled
+by the module.
+
 ## Contributors
 
 See [CONTRIBUTORS.md](CONTRIBUTORS.md).

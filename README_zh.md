@@ -29,6 +29,15 @@ MASQUERADE target）、macvlan、cgroup pids/cpu 限额仿真（内核已启用�
 PID 命名空间保留到重启。每次启动全局累计上限为 4096 个，达到上限后新建返回 `ENOSPC`。
 长期运行时可查看 `/proc/droid_lkm/features` 中的 `pidns objects`。
 
+## 5.15 独立模块
+
+`android13-5.15` 构建同时作为 Android 13、5.15 GKI 内核的独立模块发布。
+在未启用 `CONFIG_USER_NS` 的内核上，misc 模块提供模拟用户命名空间、
+`projid_map` 与 idmapped mount（`mount_setattr` + `MOUNT_ATTR_IDMAP`），
+因此 **Droidspaces `check` 全部通过（全绿）**，包括 *Owner-mapped bind mounts*。
+同时内置 **ntsync** 驱动（`/dev/ntsync`），内核未启用 `CONFIG_NTSYNC` 时
+提供 NT 同步原语支持，并由模块自动配置 SELinux 标签。
+
 ## 贡献者
 
 见 [CONTRIBUTORS.md](CONTRIBUTORS.md)。
