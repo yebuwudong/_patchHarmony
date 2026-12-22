@@ -117,6 +117,21 @@ static bool ctl_cgroup_tryget(struct cgroup *cgrp)
 	return percpu_ref_tryget_live(&cgrp->self.refcnt);
 }
 
+/*
+ * cftype write path: kernfs active protection keeps the target cgroup alive
+ * for the whole write, so plain get is safe and cannot reject a live write
+ * with -ENODEV on a just-created container cgroup.
+ */
+static bool ctl_cgroup_get_write(struct cgroup *cgrp)
+{
+	if (!cgrp)
+		return false;
+	if (READ_ONCE(cgrp->self.flags) & CSS_NO_REF)
+		return true;
+	percpu_ref_get(&cgrp->self.refcnt);
+	return true;
+}
+
 static void ctl_cgroup_put(struct cgroup *cgrp)
 {
 	if (!(READ_ONCE(cgrp->self.flags) & CSS_NO_REF))
@@ -234,7 +249,7 @@ static ssize_t cpu_max_write(struct kernfs_open_file *of, char *buf,
 		 * struct cgroup * 因此永远有效。写 cftype 时调用方持有该
 		 * cgroup 的活动引用；若它已离线则拒绝建条目。
 		 */
-		if (!ctl_cgroup_tryget(cgrp)) {
+		if (!ctl_cgroup_get_write(cgrp)) {
 			kfree(p);
 			mutex_unlock(&cpu_lock);
 			return -ENODEV;

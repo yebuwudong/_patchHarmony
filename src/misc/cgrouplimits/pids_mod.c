@@ -90,7 +90,16 @@ static bool pids_cgroup_tryget(struct cgroup *cgrp)
 		return false;
 	if (READ_ONCE(cgrp->self.flags) & CSS_NO_REF)
 		return true;
-	return percpu_ref_tryget_live(&cgrp->self.refcnt);
+	/*
+	 * pids.max is written through a cgroup cftype, and kernfs active
+	 * protection keeps the cgroup alive for the entire write.  Plain
+	 * percpu_ref_get() is what the kernel's own cgroup_get() uses here;
+	 * percpu_ref_tryget_live() can observe the dying/atomic transition
+	 * while a container is just being created and reject a valid write
+	 * with -ENODEV, causing the runtime to abort container startup.
+	 */
+	percpu_ref_get(&cgrp->self.refcnt);
+	return true;
 }
 
 static void pids_cgroup_put(struct cgroup *cgrp)
