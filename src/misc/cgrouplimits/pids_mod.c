@@ -90,6 +90,8 @@ static bool pids_cgroup_tryget(struct cgroup *cgrp)
 		return false;
 	if (READ_ONCE(cgrp->self.flags) & CSS_NO_REF)
 		return true;
+	if (!(READ_ONCE(cgrp->self.flags) & CSS_ONLINE))
+		return false;
 	/*
 	 * pids.max is written through a cgroup cftype, and kernfs active
 	 * protection keeps the cgroup alive for the entire write.  Plain

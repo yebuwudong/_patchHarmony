@@ -128,6 +128,8 @@ static bool ctl_cgroup_get_write(struct cgroup *cgrp)
 		return false;
 	if (READ_ONCE(cgrp->self.flags) & CSS_NO_REF)
 		return true;
+	if (!(READ_ONCE(cgrp->self.flags) & CSS_ONLINE))
+		return false;
 	percpu_ref_get(&cgrp->self.refcnt);
 	return true;
 }
